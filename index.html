@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -605,6 +605,7 @@
       myStudentName: '',
       selectedOption: null,
       draftBrief: '',
+      exitTicketAnswers: { q1: '', q2: '', q3: '' },
       activeTab: 'dossier', // for student mobile/tablet navigation: 'dossier' | 'decision' | 'map'
       teacherTab: 'overview', // 'overview' | 'roster' | 'feed' | 'debrief'
       soloRoleIndex: 0,
@@ -613,86 +614,6 @@
       unsubscribeRoom: null,
       unsubscribePlayers: null
     };
-
-    // Toast Utility (Never use alert/confirm)
-    function showToast(message, type = 'info') {
-      const container = document.getElementById('toast-container');
-      if (!container) return;
-      const toast = document.createElement('div');
-      const colors = {
-        info: 'bg-navy text-parchment border-brass',
-        success: 'bg-forest text-white border-emerald-400',
-        warning: 'bg-amber-900 text-amber-50 border-amber-400',
-        error: 'bg-crimson text-white border-rose-300'
-      };
-      toast.className = `${colors[type] || colors.info} border-l-4 px-4 py-3 rounded-lg shadow-xl text-sm font-medium transition-all duration-300 pointer-events-auto flex items-center justify-between gap-3`;
-      toast.innerHTML = `<span>${message}</span><button class="text-xs opacity-75 hover:opacity-100" onclick="this.parentElement.remove()">✕</button>`;
-      container.appendChild(toast);
-      setTimeout(() => {
-        if (toast.parentElement) toast.remove();
-      }, 4500);
-    }
-
-    // Copy to Clipboard Helper (execCommand fallback for iframe safety)
-    function copyTextToClipboard(text, label = "Copied") {
-      const temp = document.createElement('textarea');
-      temp.value = text;
-      temp.style.position = 'fixed';
-      temp.style.left = '-9999px';
-      document.body.appendChild(temp);
-      temp.select();
-      try {
-        document.execCommand('copy');
-        showToast(`${label} copied to clipboard!`, 'success');
-      } catch (err) {
-        showToast('Unable to copy automatically. Please select and copy manually.', 'warning');
-      }
-      document.body.removeChild(temp);
-    }
-
-    async function initFirebase() {
-      if (!firebaseConfig) {
-        console.warn("No Firebase config found; running in local/demo capable mode.");
-        render();
-        return;
-      }
-      try {
-        app = initializeApp(firebaseConfig);
-        auth = getAuth(app);
-        db = getFirestore(app);
-
-        // RULE 3: Authenticate BEFORE any Firestore queries
-        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
-          await signInWithCustomToken(auth, __initial_auth_token);
-        } else {
-          await signInAnonymously(auth);
-        }
-
-        currentUser = auth.currentUser;
-        firebaseAvailable = !!currentUser;
-        onAuthStateChanged(auth, (user) => {
-          currentUser = user;
-          firebaseAvailable = !!user;
-        });
-      } catch (err) {
-        console.error("Firebase init error:", err);
-        showToast("Running in offline/demo mode (cloud sync unavailable).", "warning");
-      }
-      render();
-    }
-
-    // =========================================================================
-    // 3. MULTIPLAYER ROOM & PLAYER SYNCHRONIZATION (FIRESTORE)
-    // =========================================================================
-
-    function generateRoomCode() {
-      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-      let code = "";
-      for (let i = 0; i < 5; i++) {
-        code += chars.charAt(Math.floor(Math.random() * chars.length));
-      }
-      return code;
-    }
 
     // Create Teacher Room
     async function createTeacherRoom(gradeMode = '9th', roundDuration = 9) {
@@ -704,10 +625,11 @@
         roomCode: code,
         teacherId: currentUser ? currentUser.uid : 'local-teacher',
         gradeMode: gradeMode,
-        status: 'lobby', // 'lobby' | 'active' | 'revealed' | 'completed'
+        status: 'lobby', // 'lobby' | 'active' | 'paused' | 'revealed' | 'completed'
         currentRound: 1,
         roundDurationMinutes: roundDuration,
         roundEndTime: null,
+        pausedRemainingSeconds: null,
         metrics: {
           profit: 65,
           mortalityAwareness: 20,
@@ -717,170 +639,145 @@
         createdAt: Date.now()
       };
 
-      if (firebaseAvailable && currentUser) {
+      if (firebaseAvailable) {
         try {
-          // RULE 1: Strict path /artifacts/{appId}/public/data/{collectionName}/{docId}
-          const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'atlantic_rooms', code);
-          await setDoc(roomRef, initialRoom);
-          subscribeToRoom(code);
-          state.view = 'teacher';
-          showToast(`Classroom Session ${code} created! Project this screen for students.`, 'success');
-          render();
+          await setDoc(doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code), initialRoom);
         } catch (err) {
-          console.error("Error creating room:", err);
-          showToast("Failed to create cloud room: " + err.message, "error");
+          console.error("Room creation error:", err);
+          showToast("Cloud sync error. Switching to local session.", "error");
         }
-      } else {
-        // Fallback local room
-        state.roomData = initialRoom;
-        state.view = 'teacher';
-        render();
       }
+
+      state.roomData = initialRoom;
+      state.players = {};
+      state.view = 'teacher';
+      subscribeToRoom(code);
+      render();
     }
 
-    // Join Student Session
-    async function joinStudentSession(rawCode, studentName) {
-      const code = (rawCode || '').trim().toUpperCase();
-      const name = (studentName || '').trim();
-      if (code.length < 4 || !name) {
-        showToast("Please enter both a valid Room Code and your Name.", "warning");
+    // Generate 5-char Room Code
+    function generateRoomCode() {
+      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      let code = '';
+      for (let i = 0; i < 5; i++) {
+        code += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      return code;
+    }
+
+    // Join Room as Student
+    async function joinStudentRoom(codeInput, studentName) {
+      const code = codeInput.trim().toUpperCase();
+      if (!code || !studentName.trim()) {
+        showToast("Please enter both a Room Code and your full name.", "error");
         return;
       }
 
-      if (!firebaseAvailable || !currentUser) {
-        showToast("Cloud multiplayer requires active connection. Try Solo Preview Mode to explore!", "warning");
+      if (!firebaseAvailable) {
+        showToast("Cloud multiplayer requires active connection. Try Solo Preview Mode to explore!", "error");
         return;
       }
 
       try {
-        const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'atlantic_rooms', code);
+        const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code);
         const roomSnap = await getDoc(roomRef);
-
         if (!roomSnap.exists()) {
-          showToast(`Session "${code}" not found. Check the Room Code on your teacher's screen.`, "error");
+          showToast(`Room "${code}" not found. Check the code on the Teacher's Smartboard.`, "error");
           return;
         }
 
-        const room = roomSnap.data();
+        const rData = roomSnap.data();
         state.roomCode = code;
-        state.gradeMode = room.gradeMode || '9th';
-        state.myStudentName = name;
-        state.myPlayerId = currentUser.uid;
+        state.gradeMode = rData.gradeMode || '9th';
+        state.roomData = rData;
+        state.myStudentName = studentName.trim();
 
-        // Check existing players in this room to prevent duplicate role assignments
-        // RULE 2: Simple collection query, filter in JS memory
-        const playersCol = collection(db, 'artifacts', appId, 'public', 'data', `atlantic_players_${code}`);
-        // We'll subscribe first or check existing player doc
-        const myPlayerRef = doc(db, 'artifacts', appId, 'public', 'data', `atlantic_players_${code}`, currentUser.uid);
-        const existingSnap = await getDoc(myPlayerRef);
+        const playerId = currentUser ? currentUser.uid : 'stu_' + Math.random().toString(36).slice(2, 10);
+        state.myPlayerId = playerId;
 
-        if (existingSnap.exists()) {
-          // Rejoining student
-          const pData = existingSnap.data();
-          state.selectedOption = pData.decisions?.[room.currentRound]?.optionId || null;
-          state.draftBrief = pData.decisions?.[room.currentRound]?.brief || '';
-          subscribeToRoom(code);
-          state.view = 'student';
-          showToast(`Welcome back, ${name}! Restored your role dossier.`, 'success');
-          render();
-          return;
+        const playerRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code, 'players', playerId);
+        const existingPlayerSnap = await getDoc(playerRef);
+
+        if (!existingPlayerSnap.exists()) {
+          // Assign an unused role ID (1..26) if available
+          const takenIds = new Set(Object.values(state.players).map(p => p.roleId));
+          let assignedRole = ROLES_CATALOG.find(r => !takenIds.has(r.id));
+          if (!assignedRole) {
+            assignedRole = ROLES_CATALOG[Math.floor(Math.random() * ROLES_CATALOG.length)];
+          }
+
+          const newPlayer = {
+            playerId: playerId,
+            name: studentName.trim(),
+            roleId: assignedRole.id,
+            roleTitle: assignedRole.title,
+            faction: assignedRole.faction,
+            joinedAt: Date.now(),
+            decisions: {} // { [roundNum]: { optionId, brief, submittedAt } }
+          };
+          await setDoc(playerRef, newPlayer);
         }
 
-        // Subscribe briefly or fetch snapshot via onSnapshot once to see taken roles
-        const takenRoleIds = new Set();
-        await new Promise((resolve) => {
-          const unsub = onSnapshot(playersCol, (snap) => {
-            snap.forEach(d => {
-              const data = d.data();
-              if (data.roleId) takenRoleIds.add(data.roleId);
-            });
-            unsub();
-            resolve();
-          }, (err) => {
-            console.error("Snapshot error:", err);
-            resolve();
-          });
-        });
-
-        // Pick first unassigned role out of the 26 roles
-        let assignedRole = ROLES_CATALOG.find(r => !takenRoleIds.has(r.id));
-        if (!assignedRole) {
-          // If >26 students join, wrap cleanly
-          assignedRole = ROLES_CATALOG[takenRoleIds.size % ROLES_CATALOG.length];
-        }
-
-        const newPlayer = {
-          uid: currentUser.uid,
-          name: name,
-          roleId: assignedRole.id,
-          roleTitle: assignedRole.title,
-          faction: assignedRole.faction,
-          metrics: { ...assignedRole.metrics },
-          decisions: {}, // roundNumber -> { optionId, brief, submittedAt }
-          joinedAt: Date.now()
-        };
-
-        await setDoc(myPlayerRef, newPlayer);
-        subscribeToRoom(code);
         state.view = 'student';
-        showToast(`Assigned Role: ${assignedRole.title}`, 'success');
+        subscribeToRoom(code);
         render();
-
+        showToast(`Connected to Room ${code}!`, "success");
       } catch (err) {
         console.error("Join error:", err);
-        showToast("Error joining session: " + err.message, "error");
+        showToast("Unable to join room. Verify network connection.", "error");
       }
     }
 
-    // Real-time Listeners for Room and Players
+    // Subscribe to Room & Players in Firestore
     function subscribeToRoom(code) {
+      if (!firebaseAvailable) return;
       if (state.unsubscribeRoom) state.unsubscribeRoom();
       if (state.unsubscribePlayers) state.unsubscribePlayers();
-      if (!firebaseAvailable || !currentUser) return;
 
-      const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'atlantic_rooms', code);
-      state.unsubscribeRoom = onSnapshot(roomRef, (docSnap) => {
-        if (docSnap.exists()) {
+      const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', code);
+      state.unsubscribeRoom = onSnapshot(roomRef, (snap) => {
+        if (snap.exists()) {
           const prevRound = state.roomData?.currentRound;
           const prevStatus = state.roomData?.status;
-          state.roomData = docSnap.data();
+          state.roomData = snap.data();
           state.gradeMode = state.roomData.gradeMode || '9th';
 
-          // Reset student draft inputs if round advanced
-          if (prevRound && prevRound !== state.roomData.currentRound) {
-            const myPlayer = state.players[state.myPlayerId];
-            const existingDec = myPlayer?.decisions?.[state.roomData.currentRound];
-            state.selectedOption = existingDec ? existingDec.optionId : null;
-            state.draftBrief = existingDec ? existingDec.brief : '';
-            showToast(`Round ${state.roomData.currentRound} has begun!`, 'info');
-          } else if (prevStatus !== 'revealed' && state.roomData.status === 'revealed') {
-            showToast(`Round ${state.roomData.currentRound} results revealed on the Smartboard!`, 'info');
+          if (prevRound !== state.roomData.currentRound || prevStatus !== state.roomData.status) {
+            state.selectedOption = null;
+            state.draftBrief = '';
+            syncTimerWithRoom();
           }
-
-          syncTimerWithRoom();
           render();
         }
-      }, (error) => {
-        console.error("Room onSnapshot error:", error);
       });
 
-      const playersCol = collection(db, 'artifacts', appId, 'public', 'data', `atlantic_players_${code}`);
-      state.unsubscribePlayers = onSnapshot(playersCol, (querySnap) => {
-        const updatedPlayers = {};
-        querySnap.forEach((docItem) => {
-          updatedPlayers[docItem.id] = docItem.data();
+      const playersCol = collection(db, 'artifacts', appId, 'public', 'data', 'rooms', code, 'players');
+      state.unsubscribePlayers = onSnapshot(playersCol, (snapshot) => {
+        const updated = {};
+        snapshot.forEach(docSnap => {
+          updated[docSnap.id] = docSnap.data();
         });
-        state.players = updatedPlayers;
+        state.players = updated;
         render();
-      }, (error) => {
-        console.error("Players onSnapshot error:", error);
       });
     }
 
     // Timer Synchronization
     function syncTimerWithRoom() {
       if (state.timerInterval) clearInterval(state.timerInterval);
-      if (!state.roomData || state.roomData.status !== 'active' || !state.roomData.roundEndTime) {
+      if (!state.roomData) return;
+
+      if (state.roomData.status === 'paused' && typeof state.roomData.pausedRemainingSeconds === 'number') {
+        state.remainingSeconds = state.roomData.pausedRemainingSeconds;
+        const timerEls = document.querySelectorAll('.live-round-timer');
+        timerEls.forEach(el => {
+          el.textContent = formatTime(state.remainingSeconds) + ' (PAUSED)';
+          el.classList.remove('text-crimson', 'animate-pulse');
+        });
+        return;
+      }
+
+      if (state.roomData.status !== 'active' || !state.roomData.roundEndTime) {
         return;
       }
       const updateTick = () => {
@@ -907,24 +804,21 @@
     }
 
     // =========================================================================
-    // 4. TEACHER COMMAND ACTIONS & STUDENT SUBMISSION LOGIC
+    // 3. TEACHER & STUDENT ACTIONS
     // =========================================================================
 
-    async function teacherUpdateRoom(updates) {
-      if (state.view === 'solo_demo') {
-        state.roomData = { ...state.roomData, ...updates };
-        syncTimerWithRoom();
-        render();
-        return;
+    async function teacherUpdateRoom(patch) {
+      if (!state.roomData) return;
+      state.roomData = { ...state.roomData, ...patch };
+      if (firebaseAvailable && state.view !== 'solo_demo') {
+        try {
+          await updateDoc(doc(db, 'artifacts', appId, 'public', 'data', 'rooms', state.roomCode), patch);
+        } catch (err) {
+          console.error("Teacher update error:", err);
+        }
       }
-      if (!firebaseAvailable || !currentUser || !state.roomCode) return;
-      try {
-        const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'atlantic_rooms', state.roomCode);
-        await updateDoc(roomRef, updates);
-      } catch (err) {
-        console.error("Teacher update error:", err);
-        showToast("Could not update session state.", "error");
-      }
+      syncTimerWithRoom();
+      render();
     }
 
     async function teacherStartSimulation() {
@@ -932,9 +826,84 @@
       await teacherUpdateRoom({
         status: 'active',
         currentRound: 1,
-        roundEndTime: Date.now() + dur * 60 * 1000
+        roundEndTime: Date.now() + dur * 60 * 1000,
+        pausedRemainingSeconds: null
       });
       showToast("Simulation started! Round 1 is live.", "success");
+    }
+
+    async function teacherTogglePauseTimer() {
+      if (!state.roomData) return;
+      if (state.roomData.status === 'active') {
+        const rem = Math.max(0, Math.floor((state.roomData.roundEndTime - Date.now()) / 1000));
+        await teacherUpdateRoom({
+          status: 'paused',
+          pausedRemainingSeconds: rem,
+          roundEndTime: null
+        });
+        showToast("Timer paused for class discussion.", "info");
+      } else if (state.roomData.status === 'paused') {
+        const rem = typeof state.roomData.pausedRemainingSeconds === 'number'
+          ? state.roomData.pausedRemainingSeconds
+          : (state.roomData.roundDurationMinutes || 9) * 60;
+        await teacherUpdateRoom({
+          status: 'active',
+          roundEndTime: Date.now() + rem * 1000,
+          pausedRemainingSeconds: null
+        });
+        showToast("Timer resumed!", "success");
+      }
+    }
+
+    function downloadClassResponsesCSV() {
+      if (!state.roomData) return;
+      const room = state.roomData;
+      const playerList = Object.values(state.players);
+      const escapeCSV = (val) => {
+        const str = String(val ?? '').replace(/"/g, '""');
+        return `"${str}"`;
+      };
+
+      const headers = [
+        'Student Name',
+        'Assigned Role',
+        'Faction',
+        'Grade Mode',
+        'Round 1 Choice', 'Round 1 Evidence Brief',
+        'Round 2 Choice', 'Round 2 Evidence Brief',
+        'Round 3 Choice', 'Round 3 Evidence Brief',
+        'Round 4 Choice', 'Round 4 Evidence Brief',
+        'Round 5 Choice', 'Round 5 Evidence Brief'
+      ];
+
+      const rows = playerList.map(p => {
+        const rowData = [
+          p.name || '',
+          p.roleTitle || '',
+          p.faction || '',
+          room.gradeMode || '9th'
+        ];
+        for (let r = 1; r <= 5; r++) {
+          const dec = p.decisions?.[r];
+          const rDef = ROUNDS_DATA[r - 1];
+          const opt = dec && rDef ? rDef.options.find(o => o.id === dec.optionId) : null;
+          rowData.push(opt ? `${opt.id}: ${opt.label}` : (dec?.optionId || 'No Vote'));
+          rowData.push(dec?.brief || '');
+        }
+        return rowData.map(escapeCSV).join(',');
+      });
+
+      const csvContent = [headers.map(escapeCSV).join(','), ...rows].join('\r\n');
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `Atlantic_System_Room_${room.roomCode}_Responses.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast(`Downloaded CSV report for ${playerList.length} students!`, 'success');
     }
 
     async function teacherRevealRound() {
@@ -943,38 +912,36 @@
       const roundDef = ROUNDS_DATA[roundNum - 1];
       const playerList = Object.values(state.players);
 
-      // Calculate aggregated vote impact on global Atlantic indices
-      let dProfit = 0, dMortality = 0, dAbolition = 0, dConsensus = 0;
-      let voteCount = 0;
-
+      let dProfit = 0, dMort = 0, dAbol = 0, dCons = 0, count = 0;
       playerList.forEach(p => {
         const dec = p.decisions?.[roundNum];
         if (dec && dec.optionId) {
           const opt = roundDef.options.find(o => o.id === dec.optionId);
           if (opt) {
             dProfit += opt.effects.profit;
-            dMortality += opt.effects.mortalityAwareness;
-            dAbolition += opt.effects.abolitionPressure;
-            dConsensus += opt.effects.consensus;
-            voteCount++;
+            dMort += opt.effects.mortalityAwareness;
+            dAbol += opt.effects.abolitionPressure;
+            dCons += opt.effects.consensus;
+            count++;
           }
         }
       });
 
-      const currentMetrics = state.roomData.metrics || { profit: 65, mortalityAwareness: 20, abolitionPressure: 25, consensus: 40 };
-      const divisor = Math.max(1, voteCount);
+      const clamp = (val) => Math.max(0, Math.min(100, Math.round(val)));
+      const cur = state.roomData.metrics || { profit: 65, mortalityAwareness: 20, abolitionPressure: 25, consensus: 40 };
+      const divisor = Math.max(1, count);
 
-      const clamp = (val) => Math.max(5, Math.min(100, Math.round(val)));
       const newMetrics = {
-        profit: clamp(currentMetrics.profit + (dProfit / divisor) * 1.4),
-        mortalityAwareness: clamp(currentMetrics.mortalityAwareness + (dMortality / divisor) * 1.4),
-        abolitionPressure: clamp(currentMetrics.abolitionPressure + (dAbolition / divisor) * 1.4),
-        consensus: clamp(currentMetrics.consensus + (dConsensus / divisor) * 1.4)
+        profit: clamp(cur.profit + (dProfit / divisor)),
+        mortalityAwareness: clamp(cur.mortalityAwareness + (dMort / divisor)),
+        abolitionPressure: clamp(cur.abolitionPressure + (dAbol / divisor)),
+        consensus: clamp(cur.consensus + (dCons / divisor))
       };
 
       await teacherUpdateRoom({
         status: 'revealed',
-        metrics: newMetrics
+        metrics: newMetrics,
+        pausedRemainingSeconds: null
       });
       showToast(`Round ${roundNum} locked & global Atlantic indices updated!`, 'success');
     }
@@ -983,244 +950,240 @@
       if (!state.roomData) return;
       const nextR = state.roomData.currentRound + 1;
       if (nextR > 5) {
-        await teacherUpdateRoom({ status: 'completed', roundEndTime: null });
-        showToast("Simulation Complete! Debrief Dossiers generated for all students.", "success");
+        await teacherUpdateRoom({ status: 'completed', roundEndTime: null, pausedRemainingSeconds: null });
+        showToast("Simulation Complete! Debrief Dossiers & Exit Tickets generated for all students.", "success");
         return;
       }
       const dur = state.roomData.roundDurationMinutes || 9;
       await teacherUpdateRoom({
         status: 'active',
         currentRound: nextR,
-        roundEndTime: Date.now() + dur * 60 * 1000
+        roundEndTime: Date.now() + dur * 60 * 1000,
+        pausedRemainingSeconds: null
       });
       showToast(`Advanced to Round ${nextR}!`, 'info');
     }
 
-    async function studentSubmitDecision() {
+    async function submitStudentDecision() {
+      if (!state.roomData || !state.myPlayerId) return;
+      const roundNum = state.roomData.currentRound;
       if (!state.selectedOption) {
-        showToast("Please select a policy position before submitting.", "warning");
+        showToast("Please select Policy Option A, B, or C first.", "error");
         return;
       }
-      const trimmedBrief = (state.draftBrief || '').trim();
-      if (trimmedBrief.length < 10) {
-        showToast("Please write a 1–2 sentence Primary Source Evidence Brief.", "warning");
+      const briefText = (state.draftBrief || '').trim();
+      if (briefText.length < 10) {
+        showToast("Please enter at least 1 complete sentence citing historical evidence.", "error");
         return;
       }
 
-      const roundNum = state.roomData.currentRound;
-      const decisionPayload = {
+      const decisionRecord = {
         optionId: state.selectedOption,
-        brief: trimmedBrief,
+        brief: briefText,
         submittedAt: Date.now()
       };
 
       if (state.view === 'solo_demo') {
-        const pId = 'solo-student';
-        const p = state.players[pId];
-        p.decisions[roundNum] = decisionPayload;
-        showToast(`Decision & Evidence Brief logged for Round ${roundNum}!`, 'success');
+        const p = state.players[state.myPlayerId];
+        if (p) {
+          p.decisions = { ...(p.decisions || {}), [roundNum]: decisionRecord };
+        }
+        showToast(`Decision & Evidence Brief recorded for Round ${roundNum}!`, "success");
         render();
         return;
       }
 
-      if (!firebaseAvailable || !currentUser || !state.roomCode) return;
-
-      try {
-        const myPlayerRef = doc(db, 'artifacts', appId, 'public', 'data', `atlantic_players_${state.roomCode}`, currentUser.uid);
-        const myPlayer = state.players[currentUser.uid];
-        const updatedDecisions = { ...(myPlayer?.decisions || {}), [roundNum]: decisionPayload };
-        await updateDoc(myPlayerRef, { decisions: updatedDecisions });
-        showToast(`Decision & Evidence Brief transmitted to the Royal Inquiry!`, 'success');
-        render();
-      } catch (err) {
-        console.error("Submit error:", err);
-        showToast("Submission failed: " + err.message, "error");
+      if (firebaseAvailable) {
+        try {
+          const playerRef = doc(db, 'artifacts', appId, 'public', 'data', 'rooms', state.roomCode, 'players', state.myPlayerId);
+          await updateDoc(playerRef, {
+            [`decisions.${roundNum}`]: decisionRecord
+          });
+          showToast(`Official Vote & Brief transmitted to Smartboard!`, "success");
+        } catch (err) {
+          console.error("Submit decision error:", err);
+          showToast("Failed to transmit decision. Try again.", "error");
+        }
       }
     }
 
-    // Solo Demo Mode Setup (Teacher can test both views immediately)
-    function startSoloDemoMode() {
+    // Start Solo Preview / Demo Mode
+    function launchSoloDemoMode(gradeMode = '9th') {
+      const demoCode = 'DEMO1';
+      state.roomCode = demoCode;
+      state.gradeMode = gradeMode;
       state.view = 'solo_demo';
-      state.roomCode = 'DEMO1';
-      state.gradeMode = '9th';
-      state.myPlayerId = 'solo-student';
-      state.soloRoleIndex = 0;
-      const role1 = ROLES_CATALOG[0];
-      const role2 = ROLES_CATALOG[4];
-      const role3 = ROLES_CATALOG[3];
+      state.myPlayerId = 'demo_student_1';
+      state.myStudentName = 'Alex Rivera (Demo Student)';
+      state.selectedOption = null;
+      state.draftBrief = '';
 
+      const demoRole = ROLES_CATALOG[0];
       state.roomData = {
-        roomCode: 'DEMO1',
-        gradeMode: '9th',
+        roomCode: demoCode,
+        gradeMode: gradeMode,
         status: 'active',
         currentRound: 1,
         roundDurationMinutes: 9,
         roundEndTime: Date.now() + 9 * 60 * 1000,
+        pausedRemainingSeconds: null,
         metrics: {
           profit: 65,
-          mortalityAwareness: 24,
-          abolitionPressure: 28,
-          consensus: 42
+          mortalityAwareness: 20,
+          abolitionPressure: 25,
+          consensus: 40
         }
       };
 
       state.players = {
-        'solo-student': {
-          uid: 'solo-student',
-          name: 'You (Preview Student)',
-          roleId: role1.id,
-          roleTitle: role1.title,
-          faction: role1.faction,
-          metrics: { ...role1.metrics },
+        demo_student_1: {
+          playerId: 'demo_student_1',
+          name: 'Alex Rivera (Demo Student)',
+          roleId: demoRole.id,
+          roleTitle: demoRole.title,
+          faction: demoRole.faction,
           decisions: {}
         },
-        'bot-2': {
-          uid: 'bot-2',
-          name: 'Elena R. (Classmate)',
-          roleId: role2.id,
-          roleTitle: role2.title,
-          faction: role2.faction,
-          metrics: { ...role2.metrics },
+        demo_bot_2: {
+          playerId: 'demo_bot_2',
+          name: 'Jordan Patel',
+          roleId: 3,
+          roleTitle: ROLES_CATALOG[2].title,
+          faction: ROLES_CATALOG[2].faction,
           decisions: {
             1: {
-              optionId: 'B',
-              brief: 'While pre-1500s slavery existed in Africa, European sugar plantations in Brazil and the Caribbean created a massive new commercial demand.',
-              submittedAt: Date.now() - 12000
+              optionId: 'C',
+              brief: 'Insurance underwriters require verified embarkation data on the 12.5 million captives before adjusting Atlantic policy rates.',
+              submittedAt: Date.now() - 15000
             }
           }
         },
-        'bot-3': {
-          uid: 'bot-3',
-          name: 'Marcus T. (Classmate)',
-          roleId: role3.id,
-          roleTitle: role3.title,
-          faction: role3.faction,
-          metrics: { ...role3.metrics },
+        demo_bot_3: {
+          playerId: 'demo_bot_3',
+          name: 'Maya Lin',
+          roleId: 4,
+          roleTitle: ROLES_CATALOG[3].title,
+          faction: ROLES_CATALOG[3].faction,
           decisions: {
             1: {
               optionId: 'A',
-              brief: 'Unlike pre-1500s systems where captives could sometimes integrate or gain freedom, the post-1526 Atlantic system branded 12.5 million Africans as permanent property.',
-              submittedAt: Date.now() - 5000
+              brief: 'Unlike pre-1500s African servitude, the post-1526 trade reversed the gender ratio and branded humans as permanent property.',
+              submittedAt: Date.now() - 8000
             }
           }
         }
       };
 
-      state.selectedOption = null;
-      state.draftBrief = '';
+      state.soloSubView = 'student'; // 'student' | 'teacher'
       syncTimerWithRoom();
-      showToast("Solo Preview Mode Active: Switch between Teacher Smartboard & Student Device views anytime!", "info");
       render();
+      showToast("Solo Demo Mode active! Switch between Student and Teacher Smartboard anytime.", "info");
     }
 
     // =========================================================================
-    // 5. UI COMPONENTS & INTERACTIVE SVG TRIANGLE TRADE MAP
+    // 4. UI HELPERS, SVG TRIANGLE TRADE MAP & GLOSSARY RENDERER
     // =========================================================================
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const el = document.createElement('div');
+      const colors = {
+        success: 'bg-forest text-white border-emerald-400',
+        error: 'bg-crimson text-white border-rose-400',
+        info: 'bg-navy text-parchment border-brass'
+      };
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-lg text-sm font-medium transition-all duration-300 ${colors[type] || colors.info}`;
+      el.textContent = message;
+      container.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        setTimeout(() => el.remove(), 300);
+      }, 4200);
+    }
+
+    function copyTextToClipboard(text, label = 'Text') {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(`${label} copied to clipboard!`, 'success');
+      } catch (e) {
+        showToast('Could not copy automatically. Please select and copy manually.', 'error');
+      }
+      document.body.removeChild(ta);
+    }
 
     function renderGlossaryHelper(text) {
       if (state.gradeMode !== '9th') return text;
       let enriched = text;
-      Object.keys(GLOSSARY_TERMS).forEach(term => {
+      Object.entries(GLOSSARY_TERMS).forEach(([term, def]) => {
         const regex = new RegExp(`\\b(${term})\\b`, 'gi');
-        enriched = enriched.replace(regex, (match) => {
-          return `<span class="underline decoration-dotted decoration-brass font-semibold cursor-help group relative text-navy" title="${GLOSSARY_TERMS[term]}">${match}<span class="hidden group-hover:block absolute bottom-full left-1/2 -translate-x-1/2 mb-1 w-56 p-2 bg-navy text-parchment text-xs font-normal rounded-lg shadow-xl z-30 pointer-events-none">${GLOSSARY_TERMS[term]}</span></span>`;
-        });
+        enriched = enriched.replace(regex, `<span class="underline decoration-dotted decoration-brass font-semibold text-navy cursor-help" title="${def}">$1</span>`);
       });
       return enriched;
     }
 
     function renderAtlanticTriangleMap(metrics) {
       const m = metrics || { profit: 65, mortalityAwareness: 20, abolitionPressure: 25, consensus: 40 };
-      // Flow thickness dynamically responds to class metrics
-      const middlePassageWidth = Math.max(2.5, Math.round((100 - m.abolitionPressure) / 14));
-      const awarenessGlow = m.mortalityAwareness > 55 ? '#8B2635' : '#D49B45';
-      const goodsWidth = Math.max(2, Math.round(m.profit / 18));
-
       return `
-        <div class="relative w-full bg-[#0B1B30] rounded-xl overflow-hidden border border-brass/40 shadow-inner">
-          <div class="absolute top-3 left-3 z-10 bg-navy/90 backdrop-blur-sm border border-brass/40 px-3 py-1.5 rounded-lg">
-            <div class="text-[10px] uppercase tracking-widest text-brassLight font-bold">Live Atlantic System Cartography</div>
-            <div class="text-xs text-parchment/90">1526–19th Century Flows • ~12.5M Embarked</div>
+        <div class="parchment-card rounded-xl p-4">
+          <div class="flex items-center justify-between mb-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-brass">Live Cartographic Projection • The Atlantic System</span>
+            <span class="text-xs text-slate-600 font-medium">1526 – 19th Century</span>
           </div>
-
-          <svg viewBox="0 0 800 410" class="w-full h-auto block select-none">
-            <defs>
-              <radialGradient id="oceanGrad" cx="50%" cy="50%" r="70%">
-                <stop offset="0%" stop-color="#153256" />
-                <stop offset="100%" stop-color="#091526" />
-              </radialGradient>
-              <marker id="arrowBrass" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-                <path d="M0,0 L6,3 L0,6 Z" fill="#D49B45" />
-              </marker>
-              <marker id="arrowCrimson" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-                <path d="M0,0 L6,3 L0,6 Z" fill="${awarenessGlow}" />
-              </marker>
-              <marker id="arrowEmerald" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
-                <path d="M0,0 L6,3 L0,6 Z" fill="#34D399" />
-              </marker>
-            </defs>
-
-            <!-- Ocean Background -->
-            <rect width="800" height="410" fill="url(#oceanGrad)" />
-
-            <!-- Latitude/Longitude Rhumb Lines -->
-            <g stroke="#294D7A" stroke-width="0.6" stroke-dasharray="3 3" opacity="0.5">
-              <line x1="0" y1="90" x2="800" y2="90" />
-              <line x1="0" y1="205" x2="800" y2="205" />
-              <line x1="0" y1="320" x2="800" y2="320" />
-              <line x1="200" y1="0" x2="200" y2="410" />
-              <line x1="420" y1="0" x2="420" y2="410" />
-              <line x1="620" y1="0" x2="620" y2="410" />
-            </g>
+          <svg viewBox="0 0 640 310" class="w-full h-auto rounded-lg bg-[#E6EEF5] border border-slate-300">
+            <!-- Ocean Grid Lines -->
+            <line x1="0" y1="80" x2="640" y2="80" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="4 4"/>
+            <line x1="0" y1="155" x2="640" y2="155" stroke="#94A3B8" stroke-width="1" stroke-dasharray="6 3"/>
+            <line x1="0" y1="230" x2="640" y2="230" stroke="#CBD5E1" stroke-width="1" stroke-dasharray="4 4"/>
+            <text x="12" y="150" fill="#64748B" font-size="9" font-family="sans-serif">EQUATOR</text>
 
             <!-- Stylized Continents -->
             <!-- North America -->
-            <path d="M40,30 L220,30 L245,95 L195,145 L165,175 L130,175 L100,140 L55,115 Z" fill="#2A3F36" stroke="#4D6E5E" stroke-width="1.2" />
-            <!-- Caribbean Islands -->
-            <circle cx="195" cy="195" r="5" fill="#3A594B" />
-            <circle cx="212" cy="202" r="4" fill="#3A594B" />
-            <circle cx="228" cy="208" r="3.5" fill="#3A594B" />
-            <!-- South America -->
-            <path d="M210,225 L295,235 L345,285 L310,375 L255,395 L230,320 L195,260 Z" fill="#2A3F36" stroke="#4D6E5E" stroke-width="1.2" />
-            <!-- Europe -->
-            <path d="M510,20 L660,20 L675,95 L595,110 L545,105 L520,75 Z" fill="#364152" stroke="#64748B" stroke-width="1.2" />
-            <!-- Britain -->
-            <path d="M518,48 L534,45 L538,68 L516,70 Z" fill="#475569" stroke="#D49B45" stroke-width="1.2" />
-            <!-- Africa -->
-            <path d="M515,130 L640,125 L715,185 L685,335 L625,365 L590,270 L535,235 L495,195 Z" fill="#3D352A" stroke="#8C734B" stroke-width="1.2" />
+            <path d="M 30,25 L 175,25 L 155,95 L 115,125 L 85,115 L 55,80 Z" fill="#D6CEBF" stroke="#8C7E6A" stroke-width="1.5"/>
+            <text x="68" y="68" fill="#1E293B" font-size="11" font-weight="bold">NORTH AMERICA</text>
+            <text x="62" y="82" fill="#475569" font-size="9">(Tobacco &amp; Cotton)</text>
 
-            <!-- LEG 1: Europe -> West Africa (Textiles, Rum, Firearms) -->
-            <path d="M526,68 Q480,125 535,195" fill="none" stroke="#D49B45" stroke-width="${goodsWidth}" class="trade-flow-line" marker-end="url(#arrowBrass)" />
-            <text x="415" y="132" fill="#FDE68A" font-size="10" font-weight="600">1. Textiles, Rum &amp; Firearms</text>
+            <!-- Caribbean & Central America -->
+            <circle cx="148" cy="135" r="6" fill="#B47B2B"/>
+            <circle cx="164" cy="142" r="5" fill="#B47B2B"/>
+            <text x="85" y="148" fill="#0F233C" font-size="10" font-weight="bold">CARIBBEAN</text>
 
-            <!-- LEG 2A: Middle Passage -> Caribbean & North America -->
-            <path d="M532,205 Q370,195 235,202" fill="none" stroke="${awarenessGlow}" stroke-width="${middlePassageWidth}" class="trade-flow-line" marker-end="url(#arrowCrimson)" />
-            <!-- LEG 2B: Middle Passage -> Brazil (>40% of total volume) -->
-            <path d="M555,235 Q440,275 335,280" fill="none" stroke="${awarenessGlow}" stroke-width="${middlePassageWidth + 1.5}" class="trade-flow-line" marker-end="url(#arrowCrimson)" />
-            <text x="330" y="226" fill="#FCA5A5" font-size="10.5" font-weight="700">2. Middle Passage (~15% Mortality)</text>
-            <text x="355" y="298" fill="#FCA5A5" font-size="9.5" font-weight="600">&gt;8 in 10 to Brazil &amp; Caribbean</text>
+            <!-- South America (Brazil) -->
+            <path d="M 155,165 L 235,185 L 220,275 L 175,295 L 145,230 Z" fill="#D6CEBF" stroke="#8C7E6A" stroke-width="1.5"/>
+            <text x="165" y="218" fill="#1E293B" font-size="11" font-weight="bold">BRAZIL</text>
+            <text x="156" y="232" fill="#8B2635" font-size="9" font-weight="600">(&gt;40% Captives;</text>
+            <text x="156" y="243" fill="#8B2635" font-size="9" font-weight="600">Sugar Plantations)</text>
 
-            <!-- LEG 3: Americas -> Europe (Sugar, Tobacco, Cotton) -->
-            <path d="M225,185 Q350,95 515,62" fill="none" stroke="#34D399" stroke-width="${goodsWidth}" class="trade-flow-line" marker-end="url(#arrowEmerald)" />
-            <text x="275" y="102" fill="#A7F3D0" font-size="10" font-weight="600">3. Sugar, Tobacco &amp; Cotton</text>
+            <!-- Europe (Britain / Iberia) -->
+            <path d="M 435,20 L 560,20 L 555,85 L 445,88 L 430,55 Z" fill="#D6CEBF" stroke="#8C7E6A" stroke-width="1.5"/>
+            <text x="455" y="50" fill="#1E293B" font-size="11" font-weight="bold">EUROPE (Britain)</text>
+            <text x="448" y="64" fill="#475569" font-size="9">(Guns, Cloth, Capital)</text>
 
-            <!-- Key Historical Nodes -->
-            <g>
-              <circle cx="526" cy="62" r="4.5" fill="#F59E0B" />
-              <text x="542" y="58" fill="#F8F5EE" font-size="10" font-weight="700">London / Liverpool</text>
-            </g>
-            <g>
-              <circle cx="538" cy="204" r="5" fill="#EF4444" />
-              <text x="548" y="207" fill="#F8F5EE" font-size="10" font-weight="700">Cape Coast / Oyo</text>
-            </g>
-            <g>
-              <circle cx="215" cy="198" r="4.5" fill="#10B981" />
-              <text x="125" y="216" fill="#F8F5EE" font-size="10" font-weight="700">Caribbean</text>
-            </g>
-            <g>
-              <circle cx="328" cy="282" r="5" fill="#10B981" />
-              <text x="255" y="316" fill="#F8F5EE" font-size="10" font-weight="700">Brazil (Avg. Life: 23 yrs)</text>
-            </g>
+            <!-- West & Central Africa -->
+            <path d="M 425,105 L 585,105 L 595,255 L 520,275 L 495,190 L 420,175 Z" fill="#D6CEBF" stroke="#8C7E6A" stroke-width="1.5"/>
+            <text x="470" y="142" fill="#1E293B" font-size="11" font-weight="bold">WEST AFRICA</text>
+            <text x="455" y="156" fill="#475569" font-size="9">(Cape Coast Castle / Oyo)</text>
+
+            <!-- Leg 1: Europe to West Africa (Manufactured Goods & Firearms) -->
+            <path d="M 445,75 Q 405,105 435,135" fill="none" stroke="#B47B2B" stroke-width="2.5" class="trade-flow-line"/>
+            <text x="322" y="102" fill="#78350F" font-size="9" font-weight="bold">1. Firearms, Cloth &amp; Rum</text>
+
+            <!-- Leg 2: Middle Passage (West Africa to Brazil & Caribbean) -->
+            <path d="M 430,158 Q 315,175 175,145" fill="none" stroke="#8B2635" stroke-width="3" class="trade-flow-line"/>
+            <path d="M 435,168 Q 335,205 225,212" fill="none" stroke="#8B2635" stroke-width="3" class="trade-flow-line"/>
+            <rect x="242" y="162" width="152" height="28" rx="6" fill="#8B2635" fill-opacity="0.92"/>
+            <text x="250" y="175" fill="#FFFFFF" font-size="9.5" font-weight="bold">2. THE MIDDLE PASSAGE</text>
+            <text x="252" y="186" fill="#FECDD3" font-size="8.5">12.5M Taken • ~15% Mortality</text>
+
+            <!-- Leg 3: Americas to Europe (Sugar, Tobacco, Cotton) -->
+            <path d="M 165,125 Q 280,55 435,48" fill="none" stroke="#234E3C" stroke-width="2.5" class="trade-flow-line"/>
+            <text x="225" y="62" fill="#14532D" font-size="9" font-weight="bold">3. Sugar, Tobacco &amp; Cotton (Mercantilism)</text>
           </svg>
         </div>
       `;
@@ -1228,23 +1191,25 @@
 
     function renderGlobalMeters(metrics) {
       const m = metrics || { profit: 65, mortalityAwareness: 20, abolitionPressure: 25, consensus: 40 };
-      const items = [
-        { label: "Mercantilist Profit Index", val: m.profit, color: "bg-amber-600", text: "text-amber-800" },
-        { label: "Human Cost / Mortality Awareness", val: m.mortalityAwareness, color: "bg-crimson", text: "text-crimson" },
-        { label: "Public Abolitionist Pressure", val: m.abolitionPressure, color: "bg-navy", text: "text-navy" },
-        { label: "Imperial Policy Consensus", val: m.consensus, color: "bg-forest", text: "text-forest" }
+      const bars = [
+        { label: "Mercantilist Profit Index", val: m.profit, color: "bg-brass", desc: "Colonial plantation & shipping returns" },
+        { label: "Human Cost & Mortality Awareness", val: m.mortalityAwareness, color: "bg-crimson", desc: "Verified evidence of Middle Passage & sugar mortality" },
+        { label: "Public Abolitionist Pressure", val: m.abolitionPressure, color: "bg-forest", desc: "Parliamentary & popular demand to end the trade" },
+        { label: "Imperial Policy Consensus", val: m.consensus, color: "bg-navy", desc: "Cross-faction agreement on Crown action" }
       ];
+
       return `
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          ${items.map(item => `
+          ${bars.map(b => `
             <div class="parchment-card rounded-xl p-3.5">
-              <div class="flex justify-between items-center mb-1.5">
-                <span class="text-xs font-semibold text-slate-700">${item.label}</span>
-                <span class="text-sm font-bold ${item.text}">${item.val}%</span>
+              <div class="flex justify-between items-baseline mb-1">
+                <span class="text-xs font-bold text-navy">${b.label}</span>
+                <span class="text-sm font-extrabold text-ink">${b.val}%</span>
               </div>
-              <div class="w-full h-2.5 bg-parchmentDark rounded-full overflow-hidden">
-                <div class="${item.color} h-full rounded-full transition-all duration-700" style="width: ${item.val}%"></div>
+              <div class="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden mb-1.5">
+                <div class="${b.color} h-full rounded-full transition-all duration-500" style="width: ${b.val}%"></div>
               </div>
+              <p class="text-[11px] text-slate-600 leading-tight">${b.desc}</p>
             </div>
           `).join('')}
         </div>
@@ -1252,118 +1217,100 @@
     }
 
     // =========================================================================
-    // 6. VIEW RENDERERS (LANDING, TEACHER SMARTBOARD, STUDENT DEVICE)
+    // 5. VIEW RENDERERS (LANDING, TEACHER DASHBOARD, STUDENT WORKSPACE)
     // =========================================================================
 
     function renderLandingView() {
       return `
         <div class="flex-1 flex flex-col justify-between">
           <!-- Top Banner -->
-          <header class="bg-navy text-parchment border-b-2 border-brass py-4 px-6 shadow-md">
-            <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4">
-              <div class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-full bg-brass/20 border border-brass flex items-center justify-center text-brassLight font-serif-display font-bold text-xl">
-                  ⚓
-                </div>
-                <div>
-                  <div class="text-[11px] uppercase tracking-widest text-brassLight font-semibold">World History Interactive Inquiry • 1770s–1780s</div>
-                  <h1 class="font-serif-display text-xl sm:text-2xl font-bold tracking-tight">The Atlantic System: Voices, Forces &amp; The Middle Passage</h1>
-                </div>
+          <header class="bg-navy text-parchment border-b-4 border-brass py-5 px-6 shadow-md">
+            <div class="max-w-6xl mx-auto flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+              <div>
+                <div class="text-xs uppercase tracking-widest text-brassLight font-semibold">World History Interactive Inquiry • OER Project Grounded</div>
+                <h1 class="font-serif-display text-2xl sm:text-3xl font-bold tracking-tight">The Atlantic System: Voices, Forces &amp; The Middle Passage</h1>
               </div>
-              <button id="btn-solo-demo" class="px-4 py-2 rounded-xl bg-brass hover:bg-brassLight text-navy font-semibold text-sm shadow transition cursor-pointer">
-                ✦ Solo Preview / Demo Mode
-              </button>
+              <div class="text-xs text-slate-300 bg-navyLight px-3 py-1.5 rounded-lg border border-brass/30">
+                26 Individual Historical Roles • 5 Synchronized Rounds
+              </div>
             </div>
           </header>
 
-          <!-- Main Split Cards -->
-          <main class="max-w-5xl mx-auto w-full px-4 py-8 sm:py-12 grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
-            
-            <!-- Student Join Card -->
-            <div class="parchment-card rounded-2xl p-6 sm:p-8 flex flex-col justify-between">
-              <div>
-                <span class="inline-block px-3 py-1 rounded-full bg-navy/10 text-navy text-xs font-bold uppercase tracking-wider mb-3">
-                  Student Terminal (Up to 26 Roles)
-                </span>
-                <h2 class="font-serif-display text-2xl sm:text-3xl font-bold text-navy mb-2">Join Classroom Inquiry</h2>
-                <p class="text-sm text-slate-600 mb-6 leading-relaxed">
-                  Enter the 5-character Room Code displayed on your teacher's screen. You will be assigned a unique historical investigator, economist, legal scholar, or Atlantic observer role.
-                </p>
-
-                <div class="space-y-4">
-                  <div>
-                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">Classroom Room Code</label>
-                    <input id="input-room-code" type="text" maxlength="6" placeholder="e.g. ATL84"
-                      class="w-full px-4 py-3 rounded-xl bg-white border border-slate-300 focus:border-brass focus:ring-2 focus:ring-brass/30 outline-none font-mono text-lg uppercase tracking-widest text-navy font-bold" />
-                  </div>
-                  <div>
-                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">Your First Name &amp; Last Initial</label>
-                    <input id="input-student-name" type="text" maxlength="28" placeholder="e.g. Jordan M."
-                      class="w-full px-4 py-3 rounded-xl bg-white border border-slate-300 focus:border-brass focus:ring-2 focus:ring-brass/30 outline-none text-base text-ink" />
-                  </div>
-                </div>
-              </div>
-
-              <button id="btn-join-student" class="mt-6 w-full py-3.5 px-6 rounded-xl bg-navy hover:bg-navyLight text-parchment font-semibold text-base shadow-lg transition cursor-pointer flex items-center justify-center gap-2">
-                <span>Receive Role Dossier &amp; Enter</span>
-                <span>→</span>
-              </button>
+          <!-- Main Entry Cards -->
+          <main class="max-w-5xl mx-auto w-full px-4 py-8 sm:py-12">
+            <div class="text-center max-w-2xl mx-auto mb-8">
+              <p class="text-sm sm:text-base text-slate-700 leading-relaxed">
+                Step into an 18th-century historical inquiry commission. Every student assumes a unique investigator, chronicler, legal scholar, or economic observer role—analyzing firsthand testimonies from <strong>Olaudah Equiano</strong>, <strong>Ottobah Cugoano</strong>, <strong>John Newton</strong>, <strong>Sibell</strong>, <strong>Mahommah Gardo Baquaqua</strong>, and <strong>Phillis Wheatley</strong>.
+              </p>
             </div>
 
-            <!-- Teacher Create Card -->
-            <div class="parchment-card rounded-2xl p-6 sm:p-8 flex flex-col justify-between border-2 border-brass/60">
-              <div>
-                <span class="inline-block px-3 py-1 rounded-full bg-brass/20 text-amber-900 text-xs font-bold uppercase tracking-wider mb-3">
-                  Educator Command &amp; Smartboard
-                </span>
-                <h2 class="font-serif-display text-2xl sm:text-3xl font-bold text-navy mb-2">Launch Teacher Session</h2>
-                <p class="text-sm text-slate-600 mb-5 leading-relaxed">
-                  Host a synchronized 45-minute (5-round) classroom simulation. Control pacing, monitor live student submissions, and project the live Atlantic map and primary-source feed.
-                </p>
-
-                <div class="space-y-4">
-                  <div>
-                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">Curriculum Scaffolding Mode</label>
-                    <div class="grid grid-cols-2 gap-2.5">
-                      <button type="button" data-grade="9th" class="grade-toggle-btn px-3 py-2.5 rounded-xl border-2 border-navy bg-navy text-parchment text-xs font-semibold text-left transition cursor-pointer">
-                        <div class="font-bold">9th Grade Scaffolding</div>
-                        <div class="text-[11px] opacity-80 mt-0.5">Inline glossary tooltips &amp; guided prompts</div>
-                      </button>
-                      <button type="button" data-grade="12th" class="grade-toggle-btn px-3 py-2.5 rounded-xl border-2 border-slate-300 bg-white text-slate-700 text-xs font-semibold text-left transition cursor-pointer">
-                        <div class="font-bold">12th Grade Analytical</div>
-                        <div class="text-[11px] opacity-80 mt-0.5">Primary-source citation &amp; historiography focus</div>
-                      </button>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <!-- Student Join Card -->
+              <div class="parchment-card rounded-2xl p-6 sm:p-8 flex flex-col justify-between">
+                <div>
+                  <span class="inline-block px-3 py-1 rounded-full bg-navy text-parchment text-xs font-bold uppercase tracking-wider mb-3">Student Device</span>
+                  <h2 class="font-serif-display text-2xl font-bold text-navy mb-2">Join Live Classroom Session</h2>
+                  <p class="text-sm text-slate-600 mb-5">Enter the 5-character Room Code projected on your teacher's Smartboard to receive your assigned historical role.</p>
+                  
+                  <div class="space-y-4">
+                    <div>
+                      <label class="block text-xs font-bold uppercase text-slate-700 mb-1">Classroom Room Code</label>
+                      <input id="input-room-code" type="text" maxlength="6" placeholder="e.g. A7K9P"
+                        class="w-full px-4 py-3 rounded-xl bg-white border border-slate-300 focus:border-brass focus:ring-2 focus:ring-brass/30 outline-none font-mono text-lg uppercase tracking-widest text-navy font-bold" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-bold uppercase text-slate-700 mb-1">Your Full Name</label>
+                      <input id="input-student-name" type="text" placeholder="First and Last Name"
+                        class="w-full px-4 py-3 rounded-xl bg-white border border-slate-300 focus:border-brass focus:ring-2 focus:ring-brass/30 outline-none text-base text-ink" />
                     </div>
                   </div>
-
-                  <div>
-                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">Minutes Per Round (5 Rounds Total)</label>
-                    <select id="select-round-duration" class="w-full px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-sm font-medium text-navy outline-none focus:border-brass">
-                      <option value="8">8 Minutes / Round (~40 Min Session)</option>
-                      <option value="9" selected>9 Minutes / Round (~45 Min Session)</option>
-                      <option value="10">10 Minutes / Round (~50 Min Session)</option>
-                    </select>
-                  </div>
                 </div>
+
+                <button id="btn-student-join" class="mt-6 w-full py-3.5 px-6 rounded-xl bg-navy hover:bg-navyLight text-parchment font-bold text-base shadow-md transition cursor-pointer">
+                  Enter Investigation Room →
+                </button>
               </div>
 
-              <button id="btn-create-teacher" class="mt-6 w-full py-3.5 px-6 rounded-xl bg-brass hover:bg-brassLight text-navy font-bold text-base shadow-lg transition cursor-pointer flex items-center justify-center gap-2">
-                <span>Generate Classroom Room Code</span>
-                <span>★</span>
-              </button>
+              <!-- Teacher Command Card -->
+              <div class="parchment-card rounded-2xl p-6 sm:p-8 flex flex-col justify-between border-2 border-brass/50">
+                <div>
+                  <span class="inline-block px-3 py-1 rounded-full bg-brass text-navy text-xs font-bold uppercase tracking-wider mb-3">Educator Smartboard</span>
+                  <h2 class="font-serif-display text-2xl font-bold text-navy mb-2">Launch Teacher Command Dashboard</h2>
+                  <p class="text-sm text-slate-600 mb-5">Create a synchronized live room for up to 26 students, control round timers, project live evidence briefs, and generate next-class debriefs.</p>
+
+                  <div class="space-y-4">
+                    <div>
+                      <label class="block text-xs font-bold uppercase text-slate-700 mb-1">Grade-Level Scaffolding</label>
+                      <select id="select-grade-mode" class="w-full px-4 py-3 rounded-xl bg-white border border-slate-300 focus:border-brass outline-none text-sm font-medium text-ink">
+                        <option value="9th">9th Grade World History (Inline Glossary &amp; Guided Prompts)</option>
+                        <option value="12th">12th Grade World History (Analytical Corroboration Focus)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-xs font-bold uppercase text-slate-700 mb-1">Pacing Per Round (5 Rounds Total)</label>
+                      <select id="select-round-duration" class="w-full px-4 py-3 rounded-xl bg-white border border-slate-300 focus:border-brass outline-none text-sm font-medium text-ink">
+                        <option value="8">8 Minutes / Round (~40 Mins Total)</option>
+                        <option value="9" selected>9 Minutes / Round (~45 Mins Total)</option>
+                        <option value="10">10 Minutes / Round (~50 Mins Total)</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mt-6 space-y-2.5">
+                  <button id="btn-create-room" class="w-full py-3.5 px-6 rounded-xl bg-brass hover:bg-brassLight text-navy font-bold text-base shadow-md transition cursor-pointer">
+                    Create Live Classroom Room
+                  </button>
+                  <button id="btn-solo-demo" class="w-full py-2.5 px-4 rounded-xl bg-parchmentDark hover:bg-slate-200 text-navy font-semibold text-xs border border-slate-300 transition cursor-pointer">
+                    Solo Preview / Demo Mode (Test Student &amp; Smartboard Views)
+                  </button>
+                </div>
+              </div>
             </div>
           </main>
 
-          <!-- Pedagogical Grounding Footer -->
-          <footer class="max-w-5xl mx-auto w-full px-4 pb-8">
-            <div class="bg-white/70 border border-slate-200 rounded-xl p-4 text-xs text-slate-600 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div>
-                <strong class="text-navy">Historical Evidence Base:</strong> Grounded in OER Project World History (Jake Thurman) and primary accounts by Ottobah Cugoano (1787), John Newton (1788), Olaudah Equiano (1789), Sibell (1799), Mahommah Gardo Baquaqua (1854), and Phillis Wheatley (1773).
-              </div>
-              <span class="shrink-0 px-2.5 py-1 rounded bg-emerald-50 text-forest border border-emerald-200 font-semibold">
-                26 Unique Investigator &amp; Observer Roles
-              </span>
-            </div>
+          <footer class="py-4 px-6 text-center text-xs text-slate-500 border-t border-slate-200">
+            Pedagogical Design: Students act strictly as historical investigators, chroniclers, and analysts—never as enslaved captives or slave traders.
           </footer>
         </div>
       `;
@@ -1372,44 +1319,42 @@
     function renderTeacherDashboard() {
       const room = state.roomData;
       const roundNum = room.currentRound || 1;
-      const roundDef = ROUNDS_DATA[roundNum - 1] || ROUNDS_DATA[0];
+      const roundDef = ROUNDS_DATA[roundNum - 1];
       const playerList = Object.values(state.players);
-      const submittedCount = playerList.filter(p => p.decisions?.[roundNum]).length;
+      const submittedCount = playerList.filter(p => p.decisions && p.decisions[roundNum]).length;
 
-      // Aggregate Option Votes for Current Round
-      const voteTally = { A: 0, B: 0, C: 0 };
-      const recentBriefs = [];
+      // Tally votes for current round
+      const voteCounts = { A: 0, B: 0, C: 0 };
+      const roundBriefs = [];
       playerList.forEach(p => {
         const dec = p.decisions?.[roundNum];
         if (dec) {
-          if (voteTally[dec.optionId] !== undefined) voteTally[dec.optionId]++;
-          recentBriefs.push({
+          if (voteCounts[dec.optionId] !== undefined) voteCounts[dec.optionId]++;
+          roundBriefs.push({
             studentName: p.name,
             roleTitle: p.roleTitle,
             faction: p.faction,
             optionId: dec.optionId,
             brief: dec.brief,
-            submittedAt: dec.submittedAt
+            submittedAt: dec.submittedAt || 0
           });
         }
       });
-      recentBriefs.sort((a, b) => b.submittedAt - a.submittedAt);
+      roundBriefs.sort((a, b) => b.submittedAt - a.submittedAt);
 
       return `
         <div class="flex-1 flex flex-col">
-          <!-- Top Teacher Command Bar -->
-          <header class="bg-navy text-parchment border-b-2 border-brass px-4 sm:px-6 py-3 shadow-md">
-            <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
-              <div class="flex items-center gap-3">
-                <span class="px-3 py-1 rounded-lg bg-brass text-navy font-mono font-extrabold text-lg tracking-widest shadow">
-                  CODE: ${room.roomCode}
-                </span>
-                <button id="btn-copy-code" class="text-xs px-2.5 py-1.5 rounded-lg bg-navyLight hover:bg-slate-700 text-parchment border border-brass/40 cursor-pointer">
-                  Copy Code
-                </button>
-                <div class="hidden md:block border-l border-slate-600 pl-3">
-                  <div class="text-[11px] text-brassLight uppercase font-bold">Round ${roundNum} of 5 • ${room.gradeMode} Mode</div>
-                  <div class="font-serif-display font-bold text-base">${roundDef.title}</div>
+          <!-- Smartboard Top Command Bar -->
+          <header class="bg-navy text-parchment border-b-4 border-brass px-4 sm:px-6 py-3.5 shadow-lg">
+            <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
+              <div class="flex items-center gap-4">
+                <div>
+                  <div class="text-[11px] uppercase tracking-widest text-brassLight font-bold">Teacher Smartboard Command</div>
+                  <h1 class="font-serif-display text-xl sm:text-2xl font-bold">The Atlantic System</h1>
+                </div>
+                <div class="bg-navyLight border-2 border-brass rounded-xl px-4 py-1.5 text-center">
+                  <div class="text-[10px] uppercase tracking-wider text-slate-300">Room Code</div>
+                  <div class="font-mono text-xl sm:text-2xl font-extrabold text-brassLight tracking-widest">${room.roomCode}</div>
                 </div>
               </div>
 
@@ -1418,9 +1363,19 @@
                 <div class="px-3.5 py-1.5 rounded-xl bg-navyLight border border-brass/50 flex items-center gap-2">
                   <span class="text-xs text-slate-300 uppercase">Timer:</span>
                   <span class="live-round-timer font-mono font-bold text-lg text-brassLight">
-                    ${room.status === 'active' ? formatTime(state.remainingSeconds) : (room.status === 'lobby' ? 'LOBBY' : 'LOCKED')}
+                    ${room.status === 'active'
+                      ? formatTime(state.remainingSeconds)
+                      : (room.status === 'paused'
+                        ? formatTime(room.pausedRemainingSeconds ?? state.remainingSeconds) + ' (PAUSED)'
+                        : (room.status === 'lobby' ? 'LOBBY' : (room.status === 'completed' ? 'COMPLETE' : 'LOCKED')))}
                   </span>
                 </div>
+
+                ${(room.status === 'active' || room.status === 'paused') ? `
+                  <button id="btn-toggle-pause" class="px-3.5 py-2 rounded-xl bg-navyLight hover:bg-slate-700 text-parchment border border-brass/60 font-semibold text-xs sm:text-sm shadow cursor-pointer">
+                    ${room.status === 'paused' ? '▶ Resume Timer' : '⏸ Pause Timer'}
+                  </button>
+                ` : ''}
 
                 ${room.status === 'lobby' ? `
                   <button id="btn-start-sim" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow cursor-pointer">
@@ -1428,7 +1383,7 @@
                   </button>
                 ` : ''}
 
-                ${room.status === 'active' ? `
+                ${(room.status === 'active' || room.status === 'paused') ? `
                   <button id="btn-reveal-round" class="px-4 py-2 rounded-xl bg-brass hover:bg-brassLight text-navy font-bold text-sm shadow cursor-pointer">
                     Lock &amp; Reveal Round ${roundNum} Results
                   </button>
@@ -1437,6 +1392,12 @@
                 ${room.status === 'revealed' ? `
                   <button id="btn-next-round" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow cursor-pointer">
                     ${roundNum < 5 ? `Advance to Round ${roundNum + 1} →` : 'Finish & Generate Debrief Dossiers ★'}
+                  </button>
+                ` : ''}
+
+                ${room.status === 'completed' ? `
+                  <button id="btn-download-csv" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow cursor-pointer">
+                    ⬇ Download Class Responses (.CSV)
                   </button>
                 ` : ''}
 
@@ -1450,63 +1411,56 @@
           </header>
 
           <!-- Sub-Navigation Tabs -->
-          <div class="bg-parchmentDark border-b border-brass/30 px-4 sm:px-6">
-            <div class="max-w-7xl mx-auto flex gap-2 overflow-x-auto py-2">
-              ${[
-                { id: 'overview', label: 'Smartboard Map & Live Indices' },
-                { id: 'roster', label: `Live Student Roster (${submittedCount}/${playerList.length} Submitted)` },
-                { id: 'feed', label: `Primary Source Evidence Feed (${recentBriefs.length})` },
-                { id: 'debrief', label: 'Next-Class Debrief Summary' }
-              ].map(t => `
-                <button data-ttab="${t.id}" class="teacher-tab-btn px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition cursor-pointer ${state.teacherTab === t.id ? 'bg-navy text-parchment shadow' : 'text-slate-700 hover:bg-white/60'}">
-                  ${t.label}
+          <div class="bg-parchmentDark border-b border-brass/30 px-4 sm:px-6 py-2">
+            <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              <div class="flex gap-2">
+                <button data-ttab="overview" class="teacher-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${state.teacherTab === 'overview' ? 'bg-navy text-parchment' : 'text-navy hover:bg-white/60'}">
+                  Smartboard Overview &amp; Map
                 </button>
-              `).join('')}
+                <button data-ttab="roster" class="teacher-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${state.teacherTab === 'roster' ? 'bg-navy text-parchment' : 'text-navy hover:bg-white/60'}">
+                  Student Roster (${playerList.length}/26)
+                </button>
+                <button data-ttab="debrief" class="teacher-tab-btn px-3.5 py-1.5 rounded-lg text-xs font-bold cursor-pointer ${state.teacherTab === 'debrief' ? 'bg-navy text-parchment' : 'text-navy hover:bg-white/60'}">
+                  Next-Class Debrief Generator
+                </button>
+              </div>
+              <div class="text-xs font-semibold text-navy">
+                Round ${roundNum} Submissions: <span class="px-2 py-0.5 rounded bg-brass/20 text-navy font-bold">${submittedCount} / ${playerList.length}</span>
+              </div>
             </div>
           </div>
 
           <!-- Main Teacher Workspace -->
           <main class="max-w-7xl mx-auto w-full p-4 sm:p-6 space-y-6 flex-1">
-            <!-- Global Indices Always Visible on Smartboard -->
+            <!-- Global Atlantic Indicators -->
             ${renderGlobalMeters(room.metrics)}
 
             ${state.teacherTab === 'overview' ? `
               <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-                <!-- Left 7 Cols: Interactive Atlantic Map -->
-                <div class="lg:col-span-7 space-y-4">
-                  ${renderAtlanticTriangleMap(room.metrics)}
-                  
-                  <!-- Round Historical Briefing Card for Smartboard -->
+                <!-- Left 7 Cols: Round Prompt, Vote Tally & Map -->
+                <div class="lg:col-span-7 space-y-6">
                   <div class="parchment-card rounded-xl p-5">
-                    <div class="flex items-center justify-between mb-2">
-                      <span class="text-xs font-bold uppercase tracking-wider text-brass">Round ${roundNum} Historical Briefing • ${roundDef.era}</span>
-                      <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-navy/10 text-navy">${submittedCount} of ${playerList.length} Students Logged</span>
+                    <div class="flex items-center justify-between mb-1">
+                      <span class="text-xs font-bold uppercase tracking-wider text-brass">Round ${roundNum} of 5 • ${roundDef.era}</span>
+                      <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-navy text-parchment">${room.gradeMode.toUpperCase()} MODE</span>
                     </div>
-                    <h3 class="font-serif-display text-xl font-bold text-navy mb-2">${roundDef.title}</h3>
-                    <p class="text-sm text-slate-700 leading-relaxed">${roundDef.summary}</p>
-                  </div>
-                </div>
+                    <h2 class="font-serif-display text-2xl font-bold text-navy mb-2">${roundDef.title}</h2>
+                    <p class="text-sm text-slate-700 leading-relaxed mb-4">${roundDef.summary}</p>
 
-                <!-- Right 5 Cols: Live Vote Breakdown & Latest Evidence Dispatches -->
-                <div class="lg:col-span-5 space-y-4">
-                  <div class="parchment-card rounded-xl p-5">
-                    <h3 class="font-serif-display text-lg font-bold text-navy mb-1">Inquiry Policy Vote Tally</h3>
-                    <p class="text-xs text-slate-600 mb-4">${roundDef.question}</p>
-
-                    <div class="space-y-3">
+                    <!-- Live Option Breakdown -->
+                    <div class="space-y-2.5 pt-3 border-t border-brass/20">
+                      <div class="text-xs font-bold uppercase text-navy">Live Commission Deliberation Tally</div>
                       ${roundDef.options.map(opt => {
-                        const count = voteTally[opt.id] || 0;
-                        const pct = playerList.length > 0 ? Math.round((count / playerList.length) * 100) : 0;
-                        const showCounts = room.status === 'revealed' || room.status === 'completed' || submittedCount === playerList.length;
+                        const c = voteCounts[opt.id] || 0;
+                        const pct = playerList.length > 0 ? Math.round((c / playerList.length) * 100) : 0;
                         return `
-                          <div class="p-3 rounded-xl bg-white/80 border border-slate-200">
-                            <div class="flex justify-between items-start gap-2 mb-1">
-                              <span class="text-xs font-bold text-navy"><span class="inline-block w-5 h-5 rounded bg-navy text-parchment text-center leading-5 mr-1.5">${opt.id}</span>${opt.label}</span>
-                              <span class="text-xs font-bold text-brass shrink-0">${showCounts ? `${count} votes (${pct}%)` : 'Hidden until reveal'}</span>
+                          <div class="bg-white/80 rounded-lg p-3 border border-slate-200">
+                            <div class="flex justify-between text-xs font-bold text-navy mb-1">
+                              <span>Option ${opt.id}: ${opt.label}</span>
+                              <span>${c} votes (${pct}%)</span>
                             </div>
-                            <p class="text-xs text-slate-600 mb-2">${opt.desc}</p>
-                            <div class="w-full h-2 bg-parchmentDark rounded-full overflow-hidden">
-                              <div class="bg-navy h-full transition-all duration-500" style="width: ${showCounts ? pct : 0}%"></div>
+                            <div class="w-full h-2 bg-slate-200 rounded-full overflow-hidden">
+                              <div class="bg-navy h-full transition-all duration-300" style="width: ${pct}%"></div>
                             </div>
                           </div>
                         `;
@@ -1514,61 +1468,54 @@
                     </div>
                   </div>
 
-                  <!-- Latest Student Dispatches Preview -->
-                  <div class="parchment-card rounded-xl p-5">
-                    <div class="flex justify-between items-center mb-3">
-                      <h3 class="font-serif-display text-lg font-bold text-navy">Live Student Evidence Dispatches</h3>
-                      <button data-ttab="feed" class="teacher-tab-btn text-xs font-semibold text-brass hover:underline cursor-pointer">View All →</button>
-                    </div>
-                    <div class="space-y-2.5 max-h-60 overflow-y-auto custom-scrollbar pr-1">
-                      ${recentBriefs.length === 0 ? `
-                        <p class="text-xs text-slate-500 italic py-4 text-center">Waiting for students to transmit their Primary Source Evidence Briefs...</p>
-                      ` : recentBriefs.slice(0, 4).map(b => `
-                        <div class="p-3 rounded-lg bg-white border-l-4 border-brass shadow-sm">
-                          <div class="flex justify-between items-center text-[11px] font-bold text-navy mb-1">
-                            <span>${b.roleTitle} (${b.studentName})</span>
-                            <span class="px-1.5 py-0.5 rounded bg-navy/10">Position ${b.optionId}</span>
-                          </div>
-                          <p class="text-xs text-slate-700 italic">"${b.brief}"</p>
+                  ${renderAtlanticTriangleMap(room.metrics)}
+                </div>
+
+                <!-- Right 5 Cols: Live Student Primary Source Dispatch Feed -->
+                <div class="lg:col-span-5 parchment-card rounded-xl p-5 flex flex-col max-h-[680px]">
+                  <div class="flex items-center justify-between mb-3">
+                    <h3 class="font-serif-display text-lg font-bold text-navy">Live Primary Source Briefs</h3>
+                    <span class="text-xs text-slate-500">Round ${roundNum} Feed</span>
+                  </div>
+
+                  <div class="flex-1 overflow-y-auto custom-scrollbar space-y-3 pr-1">
+                    ${roundBriefs.length === 0 ? `
+                      <div class="text-center py-12 text-slate-500 text-sm">
+                        Waiting for students to submit their Round ${roundNum} primary source evidence briefs...
+                      </div>
+                    ` : roundBriefs.map(b => `
+                      <div class="bg-white rounded-xl p-3.5 border border-slate-200 shadow-sm">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                          <span class="text-xs font-bold text-navy">${b.roleTitle}</span>
+                          <span class="px-2 py-0.5 rounded bg-navy text-parchment text-[10px] font-bold">Option ${b.optionId}</span>
                         </div>
-                      `).join('')}
-                    </div>
+                        <div class="text-[11px] text-brass font-semibold mb-1.5">${b.studentName} • ${b.faction}</div>
+                        <p class="text-xs text-slate-700 leading-relaxed italic">"${b.brief}"</p>
+                      </div>
+                    `).join('')}
                   </div>
                 </div>
               </div>
             ` : ''}
 
             ${state.teacherTab === 'roster' ? `
-              <div class="parchment-card rounded-xl p-6">
-                <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
-                  <div>
-                    <h3 class="font-serif-display text-xl font-bold text-navy">Connected Classroom Roster &amp; Assigned Roles</h3>
-                    <p class="text-xs text-slate-600">Share Room Code <strong class="font-mono text-navy">${room.roomCode}</strong>. Each student receives a unique role from the 26-role catalog.</p>
-                  </div>
-                  <div class="flex gap-3 text-xs font-semibold">
-                    <span class="px-3 py-1.5 rounded-lg bg-emerald-100 text-forest">● Submitted Round ${roundNum}: ${submittedCount}</span>
-                    <span class="px-3 py-1.5 rounded-lg bg-amber-100 text-amber-900">◐ Deliberating: ${playerList.length - submittedCount}</span>
-                  </div>
-                </div>
-
+              <div class="parchment-card rounded-xl p-5">
+                <h3 class="font-serif-display text-xl font-bold text-navy mb-4">Assigned Historical Investigator Roster (${playerList.length} Active)</h3>
                 ${playerList.length === 0 ? `
-                  <div class="text-center py-12 bg-white/60 rounded-xl border border-dashed border-slate-300">
-                    <p class="text-base font-semibold text-navy">No students have joined Room ${room.roomCode} yet.</p>
-                    <p class="text-xs text-slate-500 mt-1">Have students open this web app on their Chromebooks or phones and enter Room Code <strong>${room.roomCode}</strong>.</p>
-                  </div>
+                  <p class="text-sm text-slate-600">No students have joined Room <strong>${room.roomCode}</strong> yet. Project the Room Code on the Smartboard for students to log in.</p>
                 ` : `
                   <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                     ${playerList.map(p => {
-                      const hasSub = !!p.decisions?.[roundNum];
+                      const hasVoted = Boolean(p.decisions?.[roundNum]);
                       return `
-                        <div class="p-3.5 rounded-xl bg-white border ${hasSub ? 'border-emerald-400' : 'border-amber-300'} shadow-sm flex items-start justify-between gap-2">
+                        <div class="bg-white rounded-xl p-3.5 border ${hasVoted ? 'border-emerald-400' : 'border-slate-200'} flex items-center justify-between">
                           <div>
                             <div class="font-bold text-sm text-navy">${p.name}</div>
-                            <div class="text-xs font-semibold text-brass mt-0.5">${p.roleTitle}</div>
-                            <div class="text-[11px] text-slate-500 mt-0.5">${p.faction}</div>
+                            <div class="text-xs text-brass font-semibold">${p.roleTitle}</div>
+                            <div class="text-[11px] text-slate-500">${p.faction}</div>
                           </div>
-                          <span class="shrink-0 px-2 py-1 rounded-full text-[11px] font-bold ${hasSub ? 'bg-emerald-100 text-forest' : 'bg-amber-100 text-amber-900'}">
-                            ${hasSub ? `✓ Pos ${p.decisions[roundNum].optionId}` : 'Working...'}
+                          <span class="px-2.5 py-1 rounded-full text-xs font-bold ${hasVoted ? 'bg-emerald-100 text-forest' : 'bg-amber-100 text-amber-900'}">
+                            ${hasVoted ? 'Submitted ✓' : 'Deliberating...'}
                           </span>
                         </div>
                       `;
@@ -1578,32 +1525,7 @@
               </div>
             ` : ''}
 
-            ${state.teacherTab === 'feed' ? `
-              <div class="parchment-card rounded-xl p-6">
-                <h3 class="font-serif-display text-xl font-bold text-navy mb-1">Round ${roundNum} Primary Source Evidence Feed</h3>
-                <p class="text-xs text-slate-600 mb-4">Project these student analytical briefs during class discussion to highlight how different historical roles interpret the OER Project documents.</p>
-                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  ${recentBriefs.length === 0 ? `
-                    <p class="text-sm text-slate-500 italic col-span-2 py-8 text-center">No briefs submitted for Round ${roundNum} yet.</p>
-                  ` : recentBriefs.map(b => `
-                    <div class="p-4 rounded-xl bg-white border border-slate-200 shadow-sm">
-                      <div class="flex justify-between items-center mb-2">
-                        <div>
-                          <span class="font-bold text-sm text-navy">${b.roleTitle}</span>
-                          <span class="text-xs text-slate-500 ml-1">(${b.studentName})</span>
-                        </div>
-                        <span class="px-2.5 py-0.5 rounded-full bg-navy text-parchment text-xs font-bold">Option ${b.optionId}</span>
-                      </div>
-                      <p class="text-sm text-slate-800 leading-relaxed">"${b.brief}"</p>
-                    </div>
-                  `).join('')}
-                </div>
-              </div>
-            ` : ''}
-
-            ${state.teacherTab === 'debrief' ? `
-              ${renderTeacherDebriefSection(room, playerList)}
-            ` : ''}
+            ${state.teacherTab === 'debrief' ? renderTeacherDebriefSection(room, playerList) : ''}
           </main>
         </div>
       `;
@@ -1611,19 +1533,20 @@
 
     function renderTeacherDebriefSection(room, playerList) {
       const m = room.metrics || { profit: 65, mortalityAwareness: 20, abolitionPressure: 25, consensus: 40 };
-      const summaryText = `THE ATLANTIC SYSTEM: CLASSROOM DEBRIEF REPORT (Room ${room.roomCode})
-Final Indices:
+      const debriefPromptText = `THE ATLANTIC SYSTEM SIMULATION — NEXT-CLASS DEBRIEF SUMMARY
+Room Code: ${room.roomCode} | Participating Investigators: ${playerList.length}
+Final Global Outcomes:
 - Mercantilist Profit Index: ${m.profit}%
-- Human Cost / Mortality Awareness: ${m.mortalityAwareness}%
+- Human Cost & Mortality Awareness: ${m.mortalityAwareness}%
 - Public Abolitionist Pressure: ${m.abolitionPressure}%
 - Imperial Policy Consensus: ${m.consensus}%
 
-Key Historical Takeaways for Tomorrow's Discussion:
-1. Scale & Property Shift: Unlike pre-1500s servitude, the post-1526 Atlantic trade forcibly transported ~12.5 million Africans as branded chattel property to fuel European sugar plantations.
-2. West African Impact: European firearms and goods intensified inland warfare (e.g., Oyo-Yoruba conflicts) and marched captives 1,000+ miles to coastal castles like Cape Coast Castle.
-3. The Middle Passage: ~2.5 million people (~15%) died during the 2-3 month voyage, packed 'like books upon a shelf' (John Newton) amid suffocating stench and beatings (Olaudah Equiano).
-4. Resistance & Survival: Captives resisted through shipboard plots (Ottobah Cugoano) and endured starvation rations of one pint of water a day (Mahommah Gardo Baquaqua).
-5. Plantation Mortality & Industrialization: Over 8 in 10 captives landed in Brazil or the Caribbean (23-year average life expectancy in Brazil), generating wealth that primed Britain's Industrial Revolution.`;
+NEXT-CLASS BELL-RINGER & DISCUSSION QUESTIONS:
+1. Pre-1500s vs. Post-1526 Shift: How did the post-1526 transatlantic trade differ in scale, economic purpose, and violence from earlier slavery in Africa or the trans-Saharan world?
+2. Coastal Capture & Guns: Citing Sibell's 1799 oral history or the Oyo Empire's expansion, how did European firearms and manufactured goods destabilize West African communities?
+3. Ledger Numbers vs. Lived Reality: Compare Captain John Newton's calculation of packing 220–250 people "like books upon a shelf" with Olaudah Equiano's sensory account of the Middle Passage.
+4. Resistance & Survival: What forms of resistance did Ottobah Cugoano (1787) and Mahommah Gardo Baquaqua (1854) document aboard slave ships despite chains and nettings?
+5. Mercantilism & Abolition: How did sugar, tobacco, and cotton profits "prime the economic pump" for Britain's Industrial Revolution, and how did Phillis Wheatley (1773) challenge religious justifications for slavery?`;
 
       return `
         <div class="parchment-card rounded-xl p-6 space-y-5">
@@ -1632,71 +1555,70 @@ Key Historical Takeaways for Tomorrow's Discussion:
               <span class="text-xs font-bold uppercase tracking-wider text-brass">Next-Class Discussion Guide</span>
               <h3 class="font-serif-display text-2xl font-bold text-navy">Teacher Debrief Summary &amp; Historical Comparison</h3>
             </div>
-            <button id="btn-copy-debrief" class="px-4 py-2.5 rounded-xl bg-navy hover:bg-navyLight text-parchment text-xs font-bold shadow cursor-pointer">
-              Copy Full Debrief Report for Lesson Plan
-            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              <button id="btn-download-csv-debrief" class="px-4 py-2.5 rounded-xl bg-forest hover:bg-emerald-800 text-white text-xs font-bold shadow cursor-pointer">
+                ⬇ Download Class Responses (.CSV)
+              </button>
+              <button id="btn-copy-debrief" class="px-4 py-2.5 rounded-xl bg-navy hover:bg-navyLight text-parchment text-xs font-bold shadow cursor-pointer">
+                Copy Full Debrief Report for Lesson Plan
+              </button>
+            </div>
           </div>
 
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div class="p-4 rounded-xl bg-white border border-slate-200">
-              <h4 class="font-bold text-sm text-navy mb-2">How Your Class's Simulation Played Out</h4>
-              <p class="text-xs text-slate-700 leading-relaxed mb-3">
-                Across ${playerList.length} active roles, your students ended with <strong>${m.abolitionPressure}% Public Abolitionist Pressure</strong> and <strong>${m.profit}% Mercantilist Profit Index</strong>.
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+            <div class="bg-white p-4 rounded-xl border border-slate-200">
+              <h4 class="font-bold text-navy mb-2">How Your Class's Outcomes Compare to History</h4>
+              <p class="text-slate-700 text-xs leading-relaxed">
+                Historically, Britain did not abolish the transatlantic slave trade until <strong>1807</strong> (and slavery across its empire in <strong>1833</strong>)—after roughly 12.5 million Africans had been embarked across the Atlantic. Mercantilist profits from sugar, tobacco, and cotton repeatedly delayed Parliamentary action despite overwhelming eyewitness evidence from John Newton, Olaudah Equiano, and Ottobah Cugoano.
               </p>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-slate-200">
+              <h4 class="font-bold text-navy mb-2">Opening Protocol for Next Class (10–15 Mins)</h4>
               <ul class="text-xs text-slate-700 space-y-1.5 list-disc pl-4">
-                <li><strong>Historical Reality (1788–1807):</strong> Parliamentary inquiries gathered sworn testimony from John Newton, Olaudah Equiano, and Royal Navy surgeons, leading first to Dolben's Act (1788) regulating ship crowding and eventually the 1807 Abolition of the Slave Trade Act.</li>
-                <li><strong>Economic Tension:</strong> Even after 1807, British textile mills and consumers remained tied to slave-grown crops in Brazil, Cuba, and the U.S. South for decades.</li>
+                <li>Have students open their saved <strong>Next-Class Debrief Dossier</strong> from today's final screen.</li>
+                <li>Pair students from opposing factions (e.g., <em>Liverpool Mercantilist Economist</em> + <em>Royal Navy Surgeon</em>).</li>
+                <li>Project the 5 Bell-Ringer questions below and require each pair to cite at least two primary sources.</li>
               </ul>
             </div>
-
-            <div class="p-4 rounded-xl bg-white border border-slate-200">
-              <h4 class="font-bold text-sm text-navy mb-2">5 Bell-Ringer Questions for Tomorrow's Class</h4>
-              <ol class="text-xs text-slate-700 space-y-2 list-decimal pl-4">
-                <li>Why did economic roles (merchants, sugar factors, textile guild envoys) vote differently from medical and abolitionist investigators?</li>
-                <li>How did European firearms change warfare inside West Africa between states like Oyo and Yoruba?</li>
-                <li>How do John Newton's statistics (15,000 annual deaths on English ships) complement Olaudah Equiano's personal narrative?</li>
-                <li>What forms of resistance did Ottobah Cugoano and Mahommah Gardo Baquaqua document aboard slave ships?</li>
-                <li>How did sugar plantations in Brazil (where average life expectancy was 23 years) help "prime the economic pump" for Britain's Industrial Revolution?</li>
-              </ol>
-            </div>
           </div>
 
-          <pre class="hidden" id="debrief-raw-text">${summaryText}</pre>
+          <pre id="debrief-raw-text" class="bg-slate-900 text-slate-100 p-4 rounded-xl text-xs whitespace-pre-wrap font-mono leading-relaxed">${debriefPromptText}</pre>
         </div>
       `;
     }
 
-    function renderStudentView() {
+    function renderStudentWorkspace() {
       const room = state.roomData;
-      const myPlayer = state.players[state.myPlayerId];
-      if (!room || !myPlayer) {
-        return `<div class="p-8 text-center text-navy font-bold">Loading your historical dossier...</div>`;
-      }
-
+      const roundNum = room.currentRound || 1;
+      const roundDef = ROUNDS_DATA[roundNum - 1];
+      const myPlayer = state.players[state.myPlayerId] || {
+        name: state.myStudentName || 'Student Investigator',
+        roleId: 1,
+        decisions: {}
+      };
       const role = ROLES_CATALOG.find(r => r.id === myPlayer.roleId) || ROLES_CATALOG[0];
       const source = PRIMARY_SOURCES[role.sourceId] || PRIMARY_SOURCES.thurman_stats;
-      const roundNum = room.currentRound || 1;
-      const roundDef = ROUNDS_DATA[roundNum - 1] || ROUNDS_DATA[0];
       const existingDecision = myPlayer.decisions?.[roundNum];
 
       return `
         <div class="flex-1 flex flex-col">
-          <!-- Student Top Header -->
-          <header class="bg-navy text-parchment border-b-2 border-brass px-4 py-3 shadow-md">
-            <div class="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
+          <!-- Student Header -->
+          <header class="bg-navy text-parchment border-b-4 border-brass px-4 py-3 shadow-md">
+            <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div class="flex items-center gap-2">
-                  <span class="px-2 py-0.5 rounded bg-brass text-navy font-mono font-bold text-xs">ROOM ${room.roomCode}</span>
-                  <span class="text-xs text-brassLight font-semibold">${myPlayer.name} • ${role.faction}</span>
-                </div>
-                <h1 class="font-serif-display text-lg sm:text-xl font-bold leading-tight mt-0.5">${role.title}</h1>
+                <div class="text-[10px] uppercase tracking-widest text-brassLight font-bold">Room ${room.roomCode} • ${role.faction}</div>
+                <h1 class="font-serif-display text-lg sm:text-xl font-bold leading-tight">${role.title}</h1>
               </div>
 
               <div class="flex items-center gap-2">
                 <div class="px-3 py-1 rounded-lg bg-navyLight border border-brass/40 text-right">
                   <div class="text-[10px] uppercase text-slate-300">Round ${roundNum}/5</div>
                   <div class="live-round-timer font-mono font-bold text-sm text-brassLight">
-                    ${room.status === 'active' ? formatTime(state.remainingSeconds) : room.status.toUpperCase()}
+                    ${room.status === 'active'
+                      ? formatTime(state.remainingSeconds)
+                      : (room.status === 'paused'
+                        ? formatTime(room.pausedRemainingSeconds ?? state.remainingSeconds) + ' (PAUSED)'
+                        : room.status.toUpperCase())}
                   </div>
                 </div>
 
@@ -1709,43 +1631,50 @@ Key Historical Takeaways for Tomorrow's Discussion:
             </div>
           </header>
 
-          <!-- Mobile/Tablet Quick Switcher -->
-          <div class="md:hidden bg-parchmentDark border-b border-brass/30 px-4 py-2 flex gap-2">
-            <button data-stab="dossier" class="student-tab-btn flex-1 py-2 rounded-lg text-xs font-bold ${state.activeTab === 'dossier' ? 'bg-navy text-parchment' : 'bg-white text-navy'}">
-              1. My Role &amp; Source
+          <!-- Mobile Navigation Switcher -->
+          <div class="md:hidden bg-parchmentDark border-b border-brass/30 px-3 py-2 flex gap-1.5">
+            <button data-stab="dossier" class="student-tab-btn flex-1 py-2 rounded-lg text-xs font-bold cursor-pointer ${state.activeTab === 'dossier' ? 'bg-navy text-parchment' : 'bg-white/70 text-navy'}">
+              Role &amp; Source
             </button>
-            <button data-stab="decision" class="student-tab-btn flex-1 py-2 rounded-lg text-xs font-bold ${state.activeTab === 'decision' ? 'bg-navy text-parchment' : 'bg-white text-navy'}">
-              2. Round ${roundNum} Vote
+            <button data-stab="decision" class="student-tab-btn flex-1 py-2 rounded-lg text-xs font-bold cursor-pointer ${state.activeTab === 'decision' ? 'bg-navy text-parchment' : 'bg-white/70 text-navy'}">
+              Round ${roundNum} Action
             </button>
-            <button data-stab="map" class="student-tab-btn flex-1 py-2 rounded-lg text-xs font-bold ${state.activeTab === 'map' ? 'bg-navy text-parchment' : 'bg-white text-navy'}">
-              3. Atlantic Map
+            <button data-stab="map" class="student-tab-btn flex-1 py-2 rounded-lg text-xs font-bold cursor-pointer ${state.activeTab === 'map' ? 'bg-navy text-parchment' : 'bg-white/70 text-navy'}">
+              Atlantic Map
             </button>
           </div>
 
-          <!-- Completed Simulation: Personalized Next-Class Debrief Dossier -->
+          <!-- Completed Simulation: Personalized Next-Class Debrief Dossier + Integrated Exit Ticket -->
           ${room.status === 'completed' ? `
             <main class="max-w-4xl mx-auto w-full p-4 sm:p-6 space-y-6">
               <div class="parchment-card rounded-2xl p-6 sm:p-8 border-2 border-brass">
-                <span class="inline-block px-3 py-1 rounded-full bg-forest text-white text-xs font-bold uppercase tracking-wider mb-3">
-                  Simulation Complete • Next-Class Debrief Dossier
-                </span>
-                <h2 class="font-serif-display text-2xl sm:text-3xl font-bold text-navy mb-2">
-                  Historical Record of the ${role.title}
-                </h2>
-                <p class="text-sm text-slate-600 mb-6">
-                  Prepared for <strong>${myPlayer.name}</strong> • Keep this summary ready for our debrief discussion at the start of next class.
-                </p>
+                <div class="flex flex-wrap items-start justify-between gap-4 mb-4">
+                  <div>
+                    <span class="inline-block px-3 py-1 rounded-full bg-forest text-white text-xs font-bold uppercase tracking-wider mb-2">
+                      Simulation Complete • Next-Class Debrief Dossier &amp; Exit Ticket
+                    </span>
+                    <h2 class="font-serif-display text-2xl sm:text-3xl font-bold text-navy">
+                      Historical Record of the ${role.title}
+                    </h2>
+                    <p class="text-sm text-slate-600 mt-1">
+                      Prepared for <strong>${myPlayer.name}</strong> • Complete the 3 Exit Ticket questions below, then click <strong>Copy Complete Dossier &amp; Exit Ticket</strong> to paste into Google Classroom.
+                    </p>
+                  </div>
+                  <button id="btn-copy-student-dossier" class="px-5 py-3 rounded-xl bg-navy hover:bg-navyLight text-parchment font-bold text-xs sm:text-sm shadow-lg transition cursor-pointer shrink-0">
+                    📋 Copy Complete Dossier &amp; Exit Ticket
+                  </button>
+                </div>
 
                 ${renderGlobalMeters(room.metrics)}
 
-                <div class="mt-6 space-y-4">
-                  <h3 class="font-serif-display text-lg font-bold text-navy">Your Decisions &amp; Evidence Logs Across All 5 Rounds</h3>
+                <div class="mt-6 space-y-3">
+                  <h3 class="font-serif-display text-lg font-bold text-navy">Part 1: Your Decisions &amp; Evidence Logs Across All 5 Rounds</h3>
                   ${ROUNDS_DATA.map(r => {
                     const dec = myPlayer.decisions?.[r.number];
                     const chosenOpt = dec ? r.options.find(o => o.id === dec.optionId) : null;
                     return `
                       <div class="p-4 rounded-xl bg-white border border-slate-200">
-                        <div class="flex justify-between items-center mb-1">
+                        <div class="flex flex-wrap justify-between items-center gap-2 mb-1">
                           <span class="text-xs font-bold uppercase text-brass">Round ${r.number}: ${r.title}</span>
                           <span class="text-xs font-bold text-navy">${chosenOpt ? `Voted Position ${chosenOpt.id}: ${chosenOpt.label}` : 'No vote recorded'}</span>
                         </div>
@@ -1755,6 +1684,49 @@ Key Historical Takeaways for Tomorrow's Discussion:
                       </div>
                     `;
                   }).join('')}
+                </div>
+
+                <!-- Integrated 3-Question Exit Ticket -->
+                <div class="mt-8 pt-6 border-t-2 border-brass/40 space-y-4">
+                  <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span class="text-xs font-bold uppercase tracking-wider text-crimson">Part 2: Required Exit Ticket</span>
+                      <h3 class="font-serif-display text-xl font-bold text-navy">Historical Synthesis &amp; Primary Source Reflection</h3>
+                    </div>
+                    <span class="text-xs text-slate-500">Type your responses below before copying</span>
+                  </div>
+
+                  <div class="space-y-4">
+                    <div class="p-4 rounded-xl bg-white/90 border border-slate-200">
+                      <label for="exit-q1" class="block text-xs sm:text-sm font-bold text-navy mb-2">
+                        1. Using specific evidence from your assigned historical role and primary sources, explain one way the post-1526 transatlantic slave trade differed in scale, purpose, or violence from pre-1500s African or trans-Saharan slavery.
+                      </label>
+                      <textarea id="exit-q1" rows="3" placeholder="Type your response to Question 1..."
+                        class="exit-ticket-input w-full p-3 rounded-xl bg-white border border-slate-300 focus:border-brass focus:ring-2 focus:ring-brass/30 outline-none text-sm text-ink">${state.exitTicketAnswers.q1 || ''}</textarea>
+                    </div>
+
+                    <div class="p-4 rounded-xl bg-white/90 border border-slate-200">
+                      <label for="exit-q2" class="block text-xs sm:text-sm font-bold text-navy mb-2">
+                        2. Contrast how a European ship captain or merchant (such as John Newton) viewed the Middle Passage compared to how an enslaved survivor (such as Olaudah Equiano, Ottobah Cugoano, or Mahommah Gardo Baquaqua) experienced it.
+                      </label>
+                      <textarea id="exit-q2" rows="3" placeholder="Type your response to Question 2..."
+                        class="exit-ticket-input w-full p-3 rounded-xl bg-white border border-slate-300 focus:border-brass focus:ring-2 focus:ring-brass/30 outline-none text-sm text-ink">${state.exitTicketAnswers.q2 || ''}</textarea>
+                    </div>
+
+                    <div class="p-4 rounded-xl bg-white/90 border border-slate-200">
+                      <label for="exit-q3" class="block text-xs sm:text-sm font-bold text-navy mb-2">
+                        3. Why did high mortality rates on sugar plantations in Brazil and the Caribbean increase, rather than decrease, European demand for captives across the Atlantic?
+                      </label>
+                      <textarea id="exit-q3" rows="3" placeholder="Type your response to Question 3..."
+                        class="exit-ticket-input w-full p-3 rounded-xl bg-white border border-slate-300 focus:border-brass focus:ring-2 focus:ring-brass/30 outline-none text-sm text-ink">${state.exitTicketAnswers.q3 || ''}</textarea>
+                    </div>
+                  </div>
+
+                  <div class="pt-2 flex justify-end">
+                    <button id="btn-copy-student-dossier-bottom" class="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-brass hover:bg-brassLight text-navy font-bold text-sm shadow-lg transition cursor-pointer">
+                      📋 Copy Complete Dossier &amp; Exit Ticket for Google Classroom
+                    </button>
+                  </div>
                 </div>
               </div>
             </main>
@@ -1881,7 +1853,7 @@ Key Historical Takeaways for Tomorrow's Discussion:
                           Step 2: Primary Source Evidence Brief (Appears on Smartboard Feed)
                         </label>
                         <p class="text-xs text-slate-600 mb-2">${roundDef.briefPrompt}</p>
-                        <textarea id="input-evidence-brief" rows="3" ${room.status === 'revealed' ? 'disabled' : ''}
+                        <textarea id="input-evidence-brief" rows="3" ${(room.status === 'revealed' || room.status === 'paused') ? 'disabled' : ''}
                           placeholder="Write 1–2 historical sentences grounded in your primary source..."
                           class="w-full p-3.5 rounded-xl bg-white border border-slate-300 focus:border-brass focus:ring-2 focus:ring-brass/30 outline-none text-sm text-ink">${state.draftBrief || existingDecision?.brief || ''}</textarea>
                       </div>
@@ -1890,15 +1862,20 @@ Key Historical Takeaways for Tomorrow's Discussion:
                         <button id="btn-submit-decision" class="w-full py-3.5 px-6 rounded-xl bg-brass hover:bg-brassLight text-navy font-bold text-base shadow-lg transition cursor-pointer">
                           ${existingDecision ? 'Update Round Decision & Evidence Brief' : 'Transmit Official Vote & Evidence Brief →'}
                         </button>
+                      ` : (room.status === 'paused' ? `
+                        <div class="p-4 rounded-xl bg-amber-900 text-amber-50 text-center text-sm font-semibold">
+                          ⏸ Simulation Timer Paused by Teacher — Listen for live class discussion before submitting.
+                        </div>
                       ` : `
                         <div class="p-4 rounded-xl bg-navy text-parchment text-center text-sm font-semibold">
                           Round ${roundNum} voting is locked. Look to the Teacher Smartboard for live results!
                         </div>
-                      `}
+                      `)}
                     </div>
 
-                    <!-- Mini Atlantic Map on Desktop below decision card -->
-                    <div class="hidden md:block">
+                    <!-- Desktop Map & Live Global Impact Preview -->
+                    <div class="hidden md:block space-y-4">
+                      ${renderGlobalMeters(room.metrics)}
                       ${renderAtlanticTriangleMap(room.metrics)}
                     </div>
                   `}
@@ -1911,82 +1888,90 @@ Key Historical Takeaways for Tomorrow's Discussion:
     }
 
     // =========================================================================
-    // 7. MASTER RENDER & EVENT DELEGATION
+    // 6. MAIN RENDER & EVENT BINDING
     // =========================================================================
 
     function render() {
-      const appEl = document.getElementById('app');
-      if (!appEl) return;
+      const root = document.getElementById('app');
+      if (!root) return;
 
       if (state.view === 'landing') {
-        appEl.innerHTML = renderLandingView();
+        root.innerHTML = renderLandingView();
       } else if (state.view === 'teacher') {
-        appEl.innerHTML = renderTeacherDashboard();
+        root.innerHTML = renderTeacherDashboard();
       } else if (state.view === 'student') {
-        appEl.innerHTML = renderStudentView();
+        root.innerHTML = renderStudentWorkspace();
       } else if (state.view === 'solo_demo') {
-        // Solo demo defaults to student view with a toggle to teacher view
-        if (state.demoSubView === 'teacher') {
-          appEl.innerHTML = renderTeacherDashboard();
-        } else {
-          appEl.innerHTML = renderStudentView();
-        }
+        root.innerHTML = state.soloSubView === 'teacher'
+          ? renderTeacherDashboard()
+          : renderStudentWorkspace();
       }
 
-      attachEventListeners();
+      bindEvents();
     }
 
-    function attachEventListeners() {
+    function bindEvents() {
       // Landing View Events
+      const btnStudentJoin = document.getElementById('btn-student-join');
+      if (btnStudentJoin) {
+        btnStudentJoin.onclick = () => {
+          const code = document.getElementById('input-room-code')?.value || '';
+          const name = document.getElementById('input-student-name')?.value || '';
+          joinStudentRoom(code, name);
+        };
+      }
+
+      const btnCreateRoom = document.getElementById('btn-create-room');
+      if (btnCreateRoom) {
+        btnCreateRoom.onclick = () => {
+          const gMode = document.getElementById('select-grade-mode')?.value || '9th';
+          const dur = parseInt(document.getElementById('select-round-duration')?.value || '9', 10);
+          createTeacherRoom(gMode, dur);
+        };
+      }
+
       const btnSoloDemo = document.getElementById('btn-solo-demo');
       if (btnSoloDemo) {
         btnSoloDemo.onclick = () => {
-          state.demoSubView = 'student';
-          startSoloDemoMode();
+          const gMode = document.getElementById('select-grade-mode')?.value || '9th';
+          launchSoloDemoMode(gMode);
         };
       }
 
-      document.querySelectorAll('.grade-toggle-btn').forEach(btn => {
-        btn.onclick = () => {
-          state.gradeMode = btn.getAttribute('data-grade');
-          document.querySelectorAll('.grade-toggle-btn').forEach(b => {
-            const active = b.getAttribute('data-grade') === state.gradeMode;
-            b.className = `grade-toggle-btn px-3 py-2.5 rounded-xl border-2 text-xs font-semibold text-left transition cursor-pointer ${active ? 'border-navy bg-navy text-parchment' : 'border-slate-300 bg-white text-slate-700'}`;
-          });
+      // Solo Demo Mode Switchers
+      const btnSwitchToTeacher = document.getElementById('btn-switch-to-teacher');
+      if (btnSwitchToTeacher) {
+        btnSwitchToTeacher.onclick = () => {
+          state.soloSubView = 'teacher';
+          render();
         };
-      });
-
-      const btnCreateTeacher = document.getElementById('btn-create-teacher');
-      if (btnCreateTeacher) {
-        btnCreateTeacher.onclick = () => {
-          const dur = parseInt(document.getElementById('select-round-duration')?.value || '9', 10);
-          createTeacherRoom(state.gradeMode, dur);
+      }
+      const btnSwitchToStudent = document.getElementById('btn-switch-to-student');
+      if (btnSwitchToStudent) {
+        btnSwitchToStudent.onclick = () => {
+          state.soloSubView = 'student';
+          render();
         };
       }
 
-      const btnJoinStudent = document.getElementById('btn-join-student');
-      if (btnJoinStudent) {
-        btnJoinStudent.onclick = () => {
-          const code = document.getElementById('input-room-code')?.value;
-          const name = document.getElementById('input-student-name')?.value;
-          joinStudentSession(code, name);
-        };
-      }
-
-      // Teacher View Events
-      const btnCopyCode = document.getElementById('btn-copy-code');
-      if (btnCopyCode) {
-        btnCopyCode.onclick = () => copyTextToClipboard(state.roomCode, `Room Code ${state.roomCode}`);
-      }
-
+      // Teacher Dashboard Events
       const btnStartSim = document.getElementById('btn-start-sim');
       if (btnStartSim) btnStartSim.onclick = teacherStartSimulation;
+
+      const btnTogglePause = document.getElementById('btn-toggle-pause');
+      if (btnTogglePause) btnTogglePause.onclick = teacherTogglePauseTimer;
 
       const btnRevealRound = document.getElementById('btn-reveal-round');
       if (btnRevealRound) btnRevealRound.onclick = teacherRevealRound;
 
       const btnNextRound = document.getElementById('btn-next-round');
       if (btnNextRound) btnNextRound.onclick = teacherNextRound;
+
+      const btnDownloadCSV = document.getElementById('btn-download-csv');
+      if (btnDownloadCSV) btnDownloadCSV.onclick = downloadClassResponsesCSV;
+
+      const btnDownloadCSVDebrief = document.getElementById('btn-download-csv-debrief');
+      if (btnDownloadCSVDebrief) btnDownloadCSVDebrief.onclick = downloadClassResponsesCSV;
 
       document.querySelectorAll('.teacher-tab-btn').forEach(btn => {
         btn.onclick = () => {
@@ -2003,6 +1988,67 @@ Key Historical Takeaways for Tomorrow's Discussion:
         };
       }
 
+      // Student Exit Ticket Inputs & Dossier Copy
+      const exitQ1 = document.getElementById('exit-q1');
+      if (exitQ1) exitQ1.oninput = (e) => { state.exitTicketAnswers.q1 = e.target.value; };
+      const exitQ2 = document.getElementById('exit-q2');
+      if (exitQ2) exitQ2.oninput = (e) => { state.exitTicketAnswers.q2 = e.target.value; };
+      const exitQ3 = document.getElementById('exit-q3');
+      if (exitQ3) exitQ3.oninput = (e) => { state.exitTicketAnswers.q3 = e.target.value; };
+
+      const copyFullStudentDossier = () => {
+        const room = state.roomData;
+        const myPlayer = state.players[state.myPlayerId];
+        if (!room || !myPlayer) return;
+        const role = ROLES_CATALOG.find(r => r.id === myPlayer.roleId) || ROLES_CATALOG[0];
+        const m = room.metrics || { profit: 65, mortalityAwareness: 20, abolitionPressure: 25, consensus: 40 };
+
+        const roundLogs = ROUNDS_DATA.map(r => {
+          const dec = myPlayer.decisions?.[r.number];
+          const opt = dec ? r.options.find(o => o.id === dec.optionId) : null;
+          return `Round ${r.number} (${r.title}):
+- Policy Vote: ${opt ? `Position ${opt.id} — ${opt.label}` : 'No vote recorded'}
+- Evidence Brief: ${dec ? `"${dec.brief}"` : 'No evidence brief recorded'}`;
+        }).join('\n\n');
+
+        const fullDossierText = `================================================================
+THE ATLANTIC SYSTEM: NEXT-CLASS DEBRIEF DOSSIER & EXIT TICKET
+================================================================
+Student Name: ${myPlayer.name}
+Assigned Historical Role: ${role.title} (${role.faction})
+Classroom Room Code: ${room.roomCode}
+
+FINAL ATLANTIC SYSTEM INDICES:
+- Mercantilist Profit Index: ${m.profit}%
+- Human Cost / Mortality Awareness: ${m.mortalityAwareness}%
+- Public Abolitionist Pressure: ${m.abolitionPressure}%
+- Imperial Policy Consensus: ${m.consensus}%
+
+----------------------------------------------------------------
+PART 1: ROUND-BY-ROUND DECISIONS & EVIDENCE LOGS
+----------------------------------------------------------------
+${roundLogs}
+
+----------------------------------------------------------------
+PART 2: EXIT TICKET RESPONSES
+----------------------------------------------------------------
+1. Using specific evidence from your assigned historical role and primary sources, explain one way the post-1526 transatlantic slave trade differed in scale, purpose, or violence from pre-1500s African or trans-Saharan slavery.
+Response: ${state.exitTicketAnswers.q1?.trim() || '[Not yet answered]'}
+
+2. Contrast how a European ship captain or merchant (such as John Newton) viewed the Middle Passage compared to how an enslaved survivor (such as Olaudah Equiano, Ottobah Cugoano, or Mahommah Gardo Baquaqua) experienced it.
+Response: ${state.exitTicketAnswers.q2?.trim() || '[Not yet answered]'}
+
+3. Why did high mortality rates on sugar plantations in Brazil and the Caribbean increase, rather than decrease, European demand for captives across the Atlantic?
+Response: ${state.exitTicketAnswers.q3?.trim() || '[Not yet answered]'}`;
+
+        copyTextToClipboard(fullDossierText, 'Complete Dossier & Exit Ticket');
+      };
+
+      const btnCopyStudentTop = document.getElementById('btn-copy-student-dossier');
+      if (btnCopyStudentTop) btnCopyStudentTop.onclick = copyFullStudentDossier;
+      const btnCopyStudentBottom = document.getElementById('btn-copy-student-dossier-bottom');
+      if (btnCopyStudentBottom) btnCopyStudentBottom.onclick = copyFullStudentDossier;
+
       // Student View Events
       document.querySelectorAll('.student-tab-btn').forEach(btn => {
         btn.onclick = () => {
@@ -2014,8 +2060,6 @@ Key Historical Takeaways for Tomorrow's Discussion:
       document.querySelectorAll('.option-select-btn').forEach(btn => {
         btn.onclick = () => {
           state.selectedOption = btn.getAttribute('data-opt');
-          const briefEl = document.getElementById('input-evidence-brief');
-          if (briefEl) state.draftBrief = briefEl.value;
           render();
         };
       });
@@ -2029,30 +2073,45 @@ Key Historical Takeaways for Tomorrow's Discussion:
 
       const btnSubmitDecision = document.getElementById('btn-submit-decision');
       if (btnSubmitDecision) {
-        btnSubmitDecision.onclick = studentSubmitDecision;
-      }
-
-      // Demo Mode View Switchers
-      const btnToTeacher = document.getElementById('btn-switch-to-teacher');
-      if (btnToTeacher) {
-        btnToTeacher.onclick = () => {
-          state.demoSubView = 'teacher';
-          render();
-        };
-      }
-      const btnToStudent = document.getElementById('btn-switch-to-student');
-      if (btnToStudent) {
-        btnToStudent.onclick = () => {
-          state.demoSubView = 'student';
-          render();
-        };
+        btnSubmitDecision.onclick = submitStudentDecision;
       }
     }
 
-    // Boot Application
-    window.addEventListener('DOMContentLoaded', () => {
-      initFirebase();
-    });
+    // =========================================================================
+    // 7. BOOTSTRAP FIREBASE AUTH & INITIAL RENDER
+    // =========================================================================
+
+    async function initSimulation() {
+      try {
+        if (firebaseConfig && firebaseConfig.apiKey) {
+          app = initializeApp(firebaseConfig);
+          auth = getAuth(app);
+          db = getFirestore(app);
+
+          if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+            await signInWithCustomToken(auth, __initial_auth_token);
+          } else {
+            await signInAnonymously(auth);
+          }
+
+          onAuthStateChanged(auth, (user) => {
+            currentUser = user;
+            firebaseAvailable = Boolean(user);
+          });
+          firebaseAvailable = true;
+        }
+      } catch (err) {
+        console.warn("Firebase offline fallback:", err);
+        firebaseAvailable = false;
+      }
+
+      render();
+    }
+
+    window.addEventListener('DOMContentLoaded', initSimulation);
+    if (document.readyState === 'complete' || document.readyState === 'interactive') {
+      initSimulation();
+    }
   </script>
 </body>
 </html>
