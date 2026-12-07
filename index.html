@@ -1,0 +1,2058 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Atlantic System: Voices, Forces & The Middle Passage</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Google Fonts: Playfair Display & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,600;0,700;0,800;1,600&display=swap" rel="stylesheet">
+  
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            parchment: '#F8F5EE',
+            parchmentDark: '#EDE7D9',
+            navy: '#0F233C',
+            navyLight: '#1B3658',
+            brass: '#B47B2B',
+            brassLight: '#D49B45',
+            ink: '#1E293B',
+            crimson: '#8B2635',
+            forest: '#234E3C'
+          },
+          fontFamily: {
+            serif: ['"Playfair Display"', 'Georgia', 'serif'],
+            sans: ['Inter', 'system-ui', 'sans-serif']
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    body {
+      background-color: #F8F5EE;
+      color: #1E293B;
+      font-family: 'Inter', sans-serif;
+      background-image: radial-gradient(rgba(180, 123, 43, 0.08) 1px, transparent 0);
+      background-size: 24px 24px;
+    }
+    .font-serif-display {
+      font-family: 'Playfair Display', Georgia, serif;
+    }
+    /* Animated Trade Route Flows on Map */
+    @keyframes dashFlow {
+      to {
+        stroke-dashoffset: -48;
+      }
+    }
+    .trade-flow-line {
+      stroke-dasharray: 8 8;
+      animation: dashFlow 2.4s linear infinite;
+    }
+    .custom-scrollbar::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-track {
+      background: #EDE7D9;
+      border-radius: 4px;
+    }
+    .custom-scrollbar::-webkit-scrollbar-thumb {
+      background: #B47B2B;
+      border-radius: 4px;
+    }
+    .parchment-card {
+      background: linear-gradient(180deg, #FCFBF7 0%, #F5EFE2 100%);
+      border: 1px solid rgba(180, 123, 43, 0.35);
+      box-shadow: 0 4px 16px -2px rgba(15, 35, 60, 0.08);
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Global Notification Toast (Replaces alert/confirm) -->
+  <div id="toast-container" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-sm pointer-events-none"></div>
+
+  <!-- Main Application Mount -->
+  <div id="app" class="flex-1 flex flex-col">
+    <!-- Loading Screen initially -->
+    <div class="flex-1 flex items-center justify-center p-6">
+      <div class="parchment-card rounded-2xl p-8 max-w-md w-full text-center">
+        <div class="w-12 h-12 border-4 border-navy border-t-brass rounded-full animate-spin mx-auto mb-4"></div>
+        <h2 class="font-serif-display text-2xl font-bold text-navy">Initializing Atlantic Inquiry Archive...</h2>
+        <p class="text-sm text-slate-600 mt-2">Connecting to secure classroom synchronization services.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Firebase & Simulation Engine -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, getDoc, setDoc, updateDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    // =========================================================================
+    // 1. HISTORICAL DATA, 26 UNIQUE ROLES & 5 ROUNDS (OER PROJECT GROUNDED)
+    // =========================================================================
+
+    const GLOSSARY_TERMS = {
+      "Colonialism": "The practice of a foreign government exercising political or economic control of another community.",
+      "Plantation": "A large-scale farm used for growing commercial crops such as sugar, tobacco, cotton, or coffee, often using enslaved labor.",
+      "Mercantilism": "An economic belief that a country builds wealth (gold and silver) by maximizing exports and minimizing imports.",
+      "Middle Passage": "The forced ocean voyage across the Atlantic linking West African coastal prisons to the Americas.",
+      "Industrial Revolution": "The period in the 18th and 19th centuries when machines were first used to produce goods on a large scale, primed by colonial profits.",
+      "Fluxes": "Historical medical term for severe intestinal diseases (like dysentery) that caused high mortality aboard crowded ships.",
+      "Pannikin": "A small metal drinking cup used to ration minimal water to captives aboard slave ships.",
+      "Back-erah": "A Creole term recorded in Sibell's oral history referring to white European enslavers and sailors."
+    };
+
+    const PRIMARY_SOURCES = {
+      cugoano: {
+        id: "cugoano",
+        author: "Ottobah Cugoano (c. 1757–c. 1791)",
+        year: "1787, London",
+        type: "Autobiography (Thoughts and Sentiments...)",
+        excerpt: `"[W]hen we found ourselves at last taken away..., death was more preferable than life, and a plan was concerted amongst us, that we might burn and blow up the ship, and to perish all together in the flames; but we were betrayed by one of our own countrywomen... It was the women and boys which were to burn the ship, with the approbation and groans of the rest; though that was prevented, the discovery was likewise a cruel bloody scene..."`
+      },
+      newton: {
+        id: "newton",
+        author: "John Newton (1725–1807)",
+        year: "1788, London",
+        type: "Former Slave Ship Captain's Abolitionist Essay",
+        excerpt: `"With our ships, the great object is to be full... to purchase from [220] to [250] slaves. Their lodging-rooms below the deck... are sometimes more than five feet high, and sometimes less; and this height is divided towards the middle, for the slaves lie in two rows, one above the other, like books upon a shelf... I find by my journal of that voyage, that we buried sixty-two on our passage to South Carolina... [if English ships purchase 60,000 annually], the annual loss of lives cannot be much less than [15,000]."`
+      },
+      equiano: {
+        id: "equiano",
+        author: "Olaudah Equiano / Gustavus Vassa (1745–1797)",
+        year: "1789, London",
+        type: "Autobiography (The Interesting Narrative...)",
+        excerpt: `"...I was soon put down under the decks, ... with the [awfulness] of the stench... I became so sick and low that I was not able to eat... on my refusing to eat, one of them held me fast by the hands, and laid me across... and tied my feet, while the other [beat] me severely... could I have got over the nettings, I would have jumped over the side; but I could not; I have seen some of these poor African prisoners most severely cut for attempting to [jump], and hourly whipped for not eating..."`
+      },
+      sibell: {
+        id: "sibell",
+        author: "Sibell (transcribed by John Ford)",
+        year: "1799, Barbados",
+        type: "Oral History Testimony",
+        excerpt: `"He [took] and [carried] me all night and day [away] from my Country-and he [carried] me to a long House full of new [black people] talking and [singing]... and my [brother]-in-Law [sold] me to [the] Back-erah people... My [brother] in Law took up [the] Gun and [the] Powder which he [sold] me for and wanted to get 'way from me, but me [held] he and [cried]-and [then]... he [ran] away from me- [The] sailors [kept] me... [a] long time and [brought] down two [every] day 'till [the] long house [was] full-"`
+      },
+      baquaqua: {
+        id: "baquaqua",
+        author: "Mahommah Gardo Baquaqua (c. 1824–unknown)",
+        year: "1854, Detroit (recounting voyage to Pernambuco, Brazil)",
+        type: "Autobiography",
+        excerpt: `"The only food we had during the voyage was corn soaked and boiled... We suffered very much for want of water, but was denied all we needed. A pint a day was all that was allowed... There was one poor fellow became so very desperate for want of water, that he attempted to snatch a knife from the white man who brought in the water, when he was taken up on deck and I never knew what became of him. I supposed he was thrown overboard... We landed a few miles from the city, at a farmer's house, which was... [a] slave market."`
+      },
+      wheatley: {
+        id: "wheatley",
+        author: "Phillis Wheatley (c. 1753–1784)",
+        year: "1773, London",
+        type: "Poem ('On Being Brought from Africa to America')",
+        excerpt: `"'Twas mercy brought me from my Pagan land, / Taught my benighted soul to understand / That there's a God, that there's a Saviour too: / Once I redemption neither sought nor knew. / Some view our sable race with scornful eye, / 'Their colour is a diabolic die.' / Remember, Christians, Negros, black as Cain, / May be refin'd, and join th' angelic train."`
+      },
+      thurman_stats: {
+        id: "thurman_stats",
+        author: "Historical Synthesis (Jake Thurman, OER Project)",
+        year: "1526–19th Century Atlantic System",
+        type: "Demographic & Economic Record",
+        excerpt: `"Approximately 12.5 million Africans were taken from the coast of Africa to the Americas, though about 2.5 million died during the 2-to-3-month voyage (~15% mortality). More than 8 out of every 10 captives disembarked in Brazil or the Caribbean, where grueling sunup-to-sunset sugar labor reduced average life expectancy in Brazil to just 23 years."`
+      }
+    };
+
+    // 26 Unique Individual Historical Investigator, Chronicler, Economist & Reformer Roles
+    // Strictly adhering to pedagogical safety: NO enslaved persons, NO slave traders.
+    const ROLES_CATALOG = [
+      {
+        id: 1,
+        title: "Parliamentary Abolitionist Investigator",
+        location: "Westminster, London",
+        faction: "Reform & Inquiry",
+        mandate: "Collect sworn testimony from Atlantic mariners and African survivors to build an airtight legal case before the House of Commons.",
+        objective: "Maximize Public Abolitionist Pressure and expose shipboard mortality without losing Parliamentary credibility.",
+        sourceId: "newton",
+        metrics: { influence: 75, credibility: 85, capital: 40 }
+      },
+      {
+        id: 2,
+        title: "Royal Navy Surgeon & Mortality Analyst",
+        location: "Portsmouth Naval Hospital",
+        faction: "Reform & Inquiry",
+        mandate: "Examine shipboard medical logs, ventilation dimensions, and rates of 'fluxes' and fevers across Atlantic crossings.",
+        objective: "Establish scientifically that overcrowding ('like books upon a shelf') causes 15%–25% mortality among captives and crew alike.",
+        sourceId: "newton",
+        metrics: { influence: 60, credibility: 90, capital: 35 }
+      },
+      {
+        id: 3,
+        title: "London Maritime Insurance Actuary",
+        location: "Lloyd's Coffee House, London",
+        faction: "Mercantile & Imperial",
+        mandate: "Calculate financial risk, cargo valuation, and mortality payouts on transatlantic voyages to Brazil and the Caribbean.",
+        objective: "Protect underwriting solvency and demand accurate loss statistics while preventing sudden trade disruption.",
+        sourceId: "thurman_stats",
+        metrics: { influence: 70, credibility: 75, capital: 85 }
+      },
+      {
+        id: 4,
+        title: "West African Inland Griot & Historian",
+        location: "Oyo-Yoruba Frontier Chronicler",
+        faction: "African & Atlantic Observers",
+        mandate: "Document how coastal European firearms disrupted inland diplomacy, turning regional conflicts between Oyo and Yoruba states into mass captivity.",
+        objective: "Ensure the Parliamentary inquiry records how European demand and guns destabilized West African societies.",
+        sourceId: "sibell",
+        metrics: { influence: 55, credibility: 90, capital: 30 }
+      },
+      {
+        id: 5,
+        title: "Liverpool Mercantilist Economist",
+        location: "Liverpool Port Exchange",
+        faction: "Mercantile & Imperial",
+        mandate: "Advise Crown ministers on how Triangle Trade exports prime Britain's domestic manufacturing and fund early industrial machinery.",
+        objective: "Maintain high Mercantilist Profit Index and argue that unilateral British restrictions will hand trade to France and Portugal.",
+        sourceId: "thurman_stats",
+        metrics: { influence: 80, credibility: 65, capital: 90 }
+      },
+      {
+        id: 6,
+        title: "Society for Effecting the Abolition Secretary",
+        location: "Old Jewry, London",
+        faction: "Reform & Inquiry",
+        mandate: "Coordinate pamphlets, ship-hold diagrams, and public petitions across British towns to shift public conscience.",
+        objective: "Convert raw mortality numbers into widespread moral outrage and Public Abolitionist Pressure.",
+        sourceId: "cugoano",
+        metrics: { influence: 70, credibility: 85, capital: 50 }
+      },
+      {
+        id: 7,
+        title: "Gold Coast Fort Architectural Inspector",
+        location: "Cape Coast Castle Observer",
+        faction: "African & Atlantic Observers",
+        mandate: "Audit the coastal castle-prisons ('Points of No Return') where captives marched over 1,000 miles are held before embarkation.",
+        objective: "Reveal the grim reality of coastal holding dungeons and the firearms-for-captives exchange.",
+        sourceId: "sibell",
+        metrics: { influence: 60, credibility: 80, capital: 45 }
+      },
+      {
+        id: 8,
+        title: "British West India Sugar Factor",
+        location: "Kingston & London Committee",
+        faction: "Mercantile & Imperial",
+        mandate: "Represent Caribbean sugar estates supplying Britain's refineries and tax revenues.",
+        objective: "Defend plantation labor supply by claiming sugar output is vital to imperial defense and royal revenue.",
+        sourceId: "thurman_stats",
+        metrics: { influence: 85, credibility: 55, capital: 90 }
+      },
+      {
+        id: 9,
+        title: "Enlightenment Moral Philosopher",
+        location: "Edinburgh & London",
+        faction: "Reform & Inquiry",
+        mandate: "Critique the legal transformation of human beings into branded 'chattel property' compared to pre-1500s forms of servitude.",
+        objective: "Dismantle racial and 'civilizational' justifications for perpetual hereditary bondage.",
+        sourceId: "equiano",
+        metrics: { influence: 65, credibility: 90, capital: 35 }
+      },
+      {
+        id: 10,
+        title: "Admiralty Naval Hydrographer",
+        location: "Whitehall Admiralty Board",
+        faction: "Crown & Legal",
+        mandate: "Map Atlantic wind currents, crossing durations (2–3 months), and naval patrol routes between West Africa, Brazil, and the Caribbean.",
+        objective: "Maintain strategic naval order and provide neutral, verifiable geographic data to the Crown.",
+        sourceId: "thurman_stats",
+        metrics: { influence: 75, credibility: 85, capital: 60 }
+      },
+      {
+        id: 11,
+        title: "Bristol Textile & Gunsmith Guild Envoy",
+        location: "Bristol Chamber of Commerce",
+        faction: "Mercantile & Imperial",
+        mandate: "Represent artisans producing cotton textiles, glass, and firearms traded on the West African coast.",
+        objective: "Protect Bristol's export workshops from sudden embargoes while exploring alternative African commodity trade.",
+        sourceId: "sibell",
+        metrics: { influence: 70, credibility: 65, capital: 80 }
+      },
+      {
+        id: 12,
+        title: "London Literary & Theological Critic",
+        location: "St. Paul's Churchyard, London",
+        faction: "African & Atlantic Observers",
+        mandate: "Analyze published works by African-born authors in London—such as Phillis Wheatley and Ottobah Cugoano—to challenge European prejudices.",
+        objective: "Use literary and religious evidence to prove intellectual equality and expose hypocrisy in Christian slaveholding.",
+        sourceId: "wheatley",
+        metrics: { influence: 60, credibility: 85, capital: 45 }
+      },
+      {
+        id: 13,
+        title: "Crown Treasury & Customs Auditor",
+        location: "Custom House, London",
+        faction: "Crown & Legal",
+        mandate: "Track import duties on sugar, tobacco, and cotton entering British ports and calculate mercantilist trade balances.",
+        objective: "Ensure Crown solvency and demand phased fiscal transitions if Parliament restricts the Atlantic trade.",
+        sourceId: "thurman_stats",
+        metrics: { influence: 80, credibility: 80, capital: 75 }
+      },
+      {
+        id: 14,
+        title: "Comparative World Historian",
+        location: "Oxford & Leiden Scholar",
+        faction: "Reform & Inquiry",
+        mandate: "Contrast ancient Mediterranean, pre-1500s African, and medieval trans-Saharan slavery with the unprecedented scale of the post-1526 Atlantic system.",
+        objective: "Prove that the 12.5-million-person scale, chattel branding, and 2:1 male plantation ratio make the Atlantic trade historically unprecedented.",
+        sourceId: "thurman_stats",
+        metrics: { influence: 60, credibility: 95, capital: 30 }
+      },
+      {
+        id: 15,
+        title: "Maritime Law & Admiralty Barrister",
+        location: "Doctors' Commons, London",
+        faction: "Crown & Legal",
+        mandate: "Examine legal disputes over shipboard rebellions, jettisoned captives, and the legal status of Africans arriving in Britain.",
+        objective: "Establish clear statutory limits on captain brutality and enforce strict shipboard tonnage regulations.",
+        sourceId: "cugoano",
+        metrics: { influence: 75, credibility: 85, capital: 65 }
+      },
+      {
+        id: 16,
+        title: "Brazilian Sugar Economy Correspondent",
+        location: "Pernambuco & Lisbon Observer",
+        faction: "African & Atlantic Observers",
+        mandate: "Report on Brazil's massive plantation sector—where over 40% of all captives disembarked and average life expectancy fell to 23 years.",
+        objective: "Demonstrate that extreme plantation mortality creates an endless, insatiable demand for new captives.",
+        sourceId: "baquaqua",
+        metrics: { influence: 55, credibility: 85, capital: 50 }
+      },
+      {
+        id: 17,
+        title: "Anglican Clergyman & Parish Reformer",
+        location: "St. Mary Woolnoth, London",
+        faction: "Reform & Inquiry",
+        mandate: "Mobilize church congregations using testimonies from penitent former mariners like Rev. John Newton.",
+        objective: "Awaken moral conscience across British parishes and frame the slave trade as a national sin.",
+        sourceId: "newton",
+        metrics: { influence: 70, credibility: 85, capital: 40 }
+      },
+      {
+        id: 18,
+        title: "Manchester Cotton Mill Industrialist",
+        location: "Lancashire Textile District",
+        faction: "Mercantile & Imperial",
+        mandate: "Monitor raw cotton imports from the Americas and manufactured cloth exports bound for West Africa.",
+        objective: "Secure steady raw materials for mechanized looms while gradually diversifying supply chains.",
+        sourceId: "thurman_stats",
+        metrics: { influence: 75, credibility: 70, capital: 85 }
+      },
+      {
+        id: 19,
+        title: "Barbados Oral History Chronicler",
+        location: "Bridgetown, Barbados",
+        faction: "African & Atlantic Observers",
+        mandate: "Transcribe firsthand memories from elderly survivors (such as Sibell) detailing family betrayal, kidnapping, and coastal holding houses.",
+        objective: "Ensure human voices—not merely shipping ledgers—anchor the historical record.",
+        sourceId: "sibell",
+        metrics: { influence: 55, credibility: 90, capital: 30 }
+      },
+      {
+        id: 20,
+        title: "Privy Council Trade Commissioner",
+        location: "Whitehall, London",
+        faction: "Crown & Legal",
+        mandate: "Weigh competing testimonies from Liverpool merchants, Caribbean planters, and abolitionist investigators to draft royal policy.",
+        objective: "Build a durable Imperial Policy Consensus that avoids economic collapse while curbing extreme abuses.",
+        sourceId: "equiano",
+        metrics: { influence: 90, credibility: 75, capital: 70 }
+      },
+      {
+        id: 21,
+        title: "Shipwright & Naval Architect",
+        location: "Deptford Dockyard",
+        faction: "Crown & Legal",
+        mandate: "Measure hold heights (under 5 feet, divided by shelves) and calculate minimum cubic space per human being aboard ocean vessels.",
+        objective: "Expose how ships are deliberately modified with extra platforms to pack 220–250 people into lethal spaces.",
+        sourceId: "newton",
+        metrics: { influence: 65, credibility: 85, capital: 55 }
+      },
+      {
+        id: 22,
+        title: "Atlantic Sugar & Rum Refiner",
+        location: "Whitechapel, London",
+        faction: "Mercantile & Imperial",
+        mandate: "Process raw muscovado sugar and molasses into refined loaves and rum for European and African markets.",
+        objective: "Keep sugar prices stable for British consumers while resisting boycotts of West Indian produce.",
+        sourceId: "thurman_stats",
+        metrics: { influence: 65, credibility: 60, capital: 85 }
+      },
+      {
+        id: 23,
+        title: "Abolitionist Newspaper Editor",
+        location: "Fleet Street, London",
+        faction: "Reform & Inquiry",
+        mandate: "Publish investigative reports on shipboard revolts, starvation rations (one pint of water a day), and pre-auction deception.",
+        objective: "Educate the reading public and pressure hesitant Members of Parliament.",
+        sourceId: "baquaqua",
+        metrics: { influence: 75, credibility: 80, capital: 50 }
+      },
+      {
+        id: 24,
+        title: "Senegambia & Niger Trade Scholar",
+        location: "Saint-Louis & Timbuktu Correspondent",
+        faction: "African & Atlantic Observers",
+        mandate: "Explain how the rise of coastal European forts redirected centuries-old trans-Saharan trade networks toward the Atlantic.",
+        objective: "Highlight the demographic drain and internal warfare inflicted on African agricultural communities.",
+        sourceId: "thurman_stats",
+        metrics: { influence: 60, credibility: 90, capital: 35 }
+      },
+      {
+        id: 25,
+        title: "Quaker Anti-Slavery Petition Coordinator",
+        location: "Gracechurch Street, London",
+        faction: "Reform & Inquiry",
+        mandate: "Organize nationwide grassroots petitions and coordinate transatlantic correspondence between London and Philadelphia.",
+        objective: "Demonstrate that ordinary citizens across Britain demand immediate moral reform.",
+        sourceId: "equiano",
+        metrics: { influence: 70, credibility: 90, capital: 45 }
+      },
+      {
+        id: 26,
+        title: "Imperial Mercantilist Strategist",
+        location: "Board of Trade, London",
+        faction: "Mercantile & Imperial",
+        mandate: "Analyze geopolitical rivalry with France, Spain, and the Netherlands over Caribbean colonies and Atlantic shipping lanes.",
+        objective: "Prevent rival empires from capturing Britain's maritime supremacy during any trade reform.",
+        sourceId: "thurman_stats",
+        metrics: { influence: 85, credibility: 70, capital: 80 }
+      }
+    ];
+
+    const ROUNDS_DATA = [
+      {
+        number: 1,
+        era: "Pre-1500s vs. Post-1526 Shift",
+        title: "Origins & Transformation of the Atlantic System",
+        durationMinutes: 9,
+        summary: "Before 1500, slavery in Africa and the trans-Saharan world was generally tied to warfare or debt, was not permanent chattel property, and involved a 2:1 female-to-male ratio for household or military service. After 1526, European sugar plantations in Brazil and the Caribbean created an unprecedented demand for 12.5 million Africans—reversing the gender ratio, using iron branding to mark humans as private property, and justifying bondage through race and religion.",
+        question: "How should the Royal Commission define the post-1526 Atlantic Slave Trade in its official baseline report?",
+        options: [
+          {
+            id: "A",
+            label: "Condemn as Unprecedented Chattel System",
+            desc: "Declare the post-1526 trade a uniquely violent, race-based property system distinct from ancient or pre-1500s servitude.",
+            effects: { profit: -4, mortalityAwareness: +12, abolitionPressure: +14, consensus: +2 }
+          },
+          {
+            id: "B",
+            label: "Classify as Regulated Mercantilist Necessity",
+            desc: "Frame the trade as an essential labor bridge for New World plantations following indigenous population collapse.",
+            effects: { profit: +10, mortalityAwareness: -5, abolitionPressure: -8, consensus: +4 }
+          },
+          {
+            id: "C",
+            label: "Commission Full Demographic & Legal Audit",
+            desc: "Mandate independent verification of the 12.5 million embarkation figures and chattel branding practices before acting.",
+            effects: { profit: +2, mortalityAwareness: +6, abolitionPressure: +5, consensus: +10 }
+          }
+        ],
+        briefPrompt: "In 1–2 sentences, explain ONE major way the post-1526 transatlantic slave trade differed from pre-1500s slavery in Africa or the Muslim world."
+      },
+      {
+        number: 2,
+        era: "West African Coast & Interior",
+        title: "Firearms, Inland Warfare & 'Points of No Return'",
+        durationMinutes: 9,
+        summary: "European demand fueled coastal networks that marched captives over 1,000 miles from Africa's interior into fortified dungeons like Cape Coast Castle ('Points of No Return'). Paid in European firearms, textiles, and rum, states like the Oyo Empire profited by selling captives from wars against southern Yoruba rivals—while individuals like Sibell were betrayed and sold for a gun and gunpowder.",
+        question: "What policy should be enacted regarding European firearms-for-captives contracts on the West African coast?",
+        options: [
+          {
+            id: "A",
+            label: "Embargo Coastal Arms-for-Captives Trade",
+            desc: "Prohibit British merchants from trading firearms and gunpowder for enslaved captives, curbing inland warfare.",
+            effects: { profit: -12, mortalityAwareness: +10, abolitionPressure: +14, consensus: -2 }
+          },
+          {
+            id: "B",
+            label: "Protect Royal African Fort Charters",
+            desc: "Maintain fortified coastal factories and unrestricted trade goods so British merchants outcompete Dutch and French rivals.",
+            effects: { profit: +12, mortalityAwareness: -4, abolitionPressure: -6, consensus: +2 }
+          },
+          {
+            id: "C",
+            label: "Inspect Coastal Castles & Restrict Raiding",
+            desc: "Station Crown inspectors at Cape Coast Castle to audit provenance and ban kidnapping of non-belligerents.",
+            effects: { profit: -3, mortalityAwareness: +7, abolitionPressure: +6, consensus: +9 }
+          }
+        ],
+        briefPrompt: "Using evidence from Sibell (1799) or the Oyo-Yoruba conflict, explain how European goods and demand drove enslavement in West Africa."
+      },
+      {
+        number: 3,
+        era: "The Middle Passage (2–3 Months)",
+        title: "Below Deck: 'Like Books Upon a Shelf'",
+        durationMinutes: 9,
+        summary: "During the 2-to-3-month Middle Passage, roughly 15% of all captives (~2.5 million people) perished—and on some voyages, up to a third or half died. Former captain John Newton described 220–250 people packed in divided holds under five feet high 'like books upon a shelf,' losing 15,000 lives annually on English ships alone. Olaudah Equiano recorded the suffocating stench, rope nettings to prevent jumps overboard, and beatings for refusing food.",
+        question: "How should Parliament respond to sworn medical and captain testimony on Middle Passage mortality?",
+        options: [
+          {
+            id: "A",
+            label: "Immediate Abolition of the Middle Passage",
+            desc: "Declare human cargo transport inherently lethal and outlaw British participation in the transatlantic slave trade.",
+            effects: { profit: -15, mortalityAwareness: +16, abolitionPressure: +18, consensus: -4 }
+          },
+          {
+            id: "B",
+            label: "Enact Strict Tonnage & Space Limits (Dolben's Model)",
+            desc: "Cap captives per ship ton, require onboard surgeons, and mandate minimum hold height to reduce mortality.",
+            effects: { profit: -5, mortalityAwareness: +10, abolitionPressure: +7, consensus: +12 }
+          },
+          {
+            id: "C",
+            label: "Defer to Shipowners' Self-Regulation",
+            desc: "Argue that captains already have a financial incentive to keep captives alive without state interference.",
+            effects: { profit: +9, mortalityAwareness: -8, abolitionPressure: -10, consensus: -3 }
+          }
+        ],
+        briefPrompt: "Cite specific quantitative or descriptive details from John Newton (1788) or Olaudah Equiano (1789) to evaluate conditions below deck."
+      },
+      {
+        number: 4,
+        era: "Shipboard Resistance & Survival",
+        title: "Rations, Disease & Acts of Defiance",
+        durationMinutes: 9,
+        summary: "Captives resisted despite chains and nettings. Ottobah Cugoano (1787) recounted how women and boys plotted to burn and blow up their ship—choosing death over bondage—before being betrayed. Mahommah Gardo Baquaqua (1854) described surviving on soaked boiled corn and just one pint of water a day, witnessing a desperate captive thrown overboard for snatching a knife, while any captive showing signs of contagious illness was thrown into the sea.",
+        question: "How does evidence of shipboard resistance and jettisoning reshape the imperial debate?",
+        options: [
+          {
+            id: "A",
+            label: "Prosecute Jettisoning as Murder & Publish Testimonies",
+            desc: "Outlaw insurance payouts for captives thrown overboard and enter Cugoano's & Baquaqua's accounts into the official record.",
+            effects: { profit: -8, mortalityAwareness: +15, abolitionPressure: +15, consensus: +4 }
+          },
+          {
+            id: "B",
+            label: "Mandate Minimum Water/Food Rations & Naval Escorts",
+            desc: "Enforce daily water quotas above one pint and increase armed guards to suppress shipboard uprisings.",
+            effects: { profit: -3, mortalityAwareness: +6, abolitionPressure: +3, consensus: +8 }
+          },
+          {
+            id: "C",
+            label: "Suppress Seditious Pamphlets to Protect Maritime Order",
+            desc: "Restrict abolitionist publications that highlight shipboard revolts, fearing unrest across Caribbean colonies.",
+            effects: { profit: +7, mortalityAwareness: -7, abolitionPressure: -9, consensus: -5 }
+          }
+        ],
+        briefPrompt: "Reference Ottobah Cugoano (1787) or Mahommah Gardo Baquaqua (1854) to explain how captives reacted to starvation and shipboard brutality."
+      },
+      {
+        number: 5,
+        era: "Plantations, Mercantilism & The Final Verdict",
+        title: "Sugar, the Industrial Pump & Moral Reckoning",
+        durationMinutes: 9,
+        summary: "Over 8 in 10 captives disembarked in Brazil or the Caribbean, where grueling sunup-to-sunset sugar labor reduced average life expectancy in Brazil to 23 years. Before livestock-style auctions, captives were fed meat to disguise malnourishment. Meanwhile, sugar profits primed Britain's Industrial Revolution, while poets like Phillis Wheatley (1773) challenged racial prejudice in London. Cast your final historic vote.",
+        question: "FINAL VERDICT: What is your role's decisive vote for the future of Britain and the Atlantic System?",
+        options: [
+          {
+            id: "A",
+            label: "Vote for Total Abolition & Transition to Legitimate Commerce",
+            desc: "End the transatlantic slave trade immediately and redirect British industrial capital toward non-slave African trade.",
+            effects: { profit: -14, mortalityAwareness: +15, abolitionPressure: +20, consensus: +5 }
+          },
+          {
+            id: "B",
+            label: "Vote for Gradual Phase-Out Over 15 Years",
+            desc: "Protect sugar planters and textile manufacturers with a 15-year phase-out paired with strict humane regulations.",
+            effects: { profit: -2, mortalityAwareness: +7, abolitionPressure: +6, consensus: +14 }
+          },
+          {
+            id: "C",
+            label: "Vote to Preserve the Mercantilist Triangle Trade",
+            desc: "Maintain the existing plantation and shipping system as the indispensable engine of British wealth and naval power.",
+            effects: { profit: +14, mortalityAwareness: -10, abolitionPressure: -12, consensus: -6 }
+          }
+        ],
+        briefPrompt: "Final Synthesis: Connect the human cost in Brazil/the Caribbean (or Phillis Wheatley's 1773 poem) to Britain's mercantilist economy."
+      }
+    ];
+
+    // =========================================================================
+    // 2. FIREBASE INITIALIZATION & REAL-TIME MULTIPLAYER STATE
+    // =========================================================================
+
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'atlantic-system-sim';
+    let firebaseConfig = null;
+    try {
+      firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : null;
+    } catch (e) {
+      console.warn("Firebase config parse fallback:", e);
+    }
+
+    let app, auth, db;
+    let currentUser = null;
+    let firebaseAvailable = false;
+
+    // Local App State
+    const state = {
+      view: 'landing', // 'landing' | 'teacher' | 'student' | 'solo_demo'
+      roomCode: '',
+      gradeMode: '9th', // '9th' | '12th'
+      roomData: null,
+      players: {}, // map of playerId -> playerObj
+      myPlayerId: null,
+      myStudentName: '',
+      selectedOption: null,
+      draftBrief: '',
+      activeTab: 'dossier', // for student mobile/tablet navigation: 'dossier' | 'decision' | 'map'
+      teacherTab: 'overview', // 'overview' | 'roster' | 'feed' | 'debrief'
+      soloRoleIndex: 0,
+      timerInterval: null,
+      remainingSeconds: 540,
+      unsubscribeRoom: null,
+      unsubscribePlayers: null
+    };
+
+    // Toast Utility (Never use alert/confirm)
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const toast = document.createElement('div');
+      const colors = {
+        info: 'bg-navy text-parchment border-brass',
+        success: 'bg-forest text-white border-emerald-400',
+        warning: 'bg-amber-900 text-amber-50 border-amber-400',
+        error: 'bg-crimson text-white border-rose-300'
+      };
+      toast.className = `${colors[type] || colors.info} border-l-4 px-4 py-3 rounded-lg shadow-xl text-sm font-medium transition-all duration-300 pointer-events-auto flex items-center justify-between gap-3`;
+      toast.innerHTML = `<span>${message}</span><button class="text-xs opacity-75 hover:opacity-100" onclick="this.parentElement.remove()">✕</button>`;
+      container.appendChild(toast);
+      setTimeout(() => {
+        if (toast.parentElement) toast.remove();
+      }, 4500);
+    }
+
+    // Copy to Clipboard Helper (execCommand fallback for iframe safety)
+    function copyTextToClipboard(text, label = "Copied") {
+      const temp = document.createElement('textarea');
+      temp.value = text;
+      temp.style.position = 'fixed';
+      temp.style.left = '-9999px';
+      document.body.appendChild(temp);
+      temp.select();
+      try {
+        document.execCommand('copy');
+        showToast(`${label} copied to clipboard!`, 'success');
+      } catch (err) {
+        showToast('Unable to copy automatically. Please select and copy manually.', 'warning');
+      }
+      document.body.removeChild(temp);
+    }
+
+    async function initFirebase() {
+      if (!firebaseConfig) {
+        console.warn("No Firebase config found; running in local/demo capable mode.");
+        render();
+        return;
+      }
+      try {
+        app = initializeApp(firebaseConfig);
+        auth = getAuth(app);
+        db = getFirestore(app);
+
+        // RULE 3: Authenticate BEFORE any Firestore queries
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+
+        currentUser = auth.currentUser;
+        firebaseAvailable = !!currentUser;
+        onAuthStateChanged(auth, (user) => {
+          currentUser = user;
+          firebaseAvailable = !!user;
+        });
+      } catch (err) {
+        console.error("Firebase init error:", err);
+        showToast("Running in offline/demo mode (cloud sync unavailable).", "warning");
+      }
+      render();
+    }
+
+    // =========================================================================
+    // 3. MULTIPLAYER ROOM & PLAYER SYNCHRONIZATION (FIRESTORE)
+    // =========================================================================
+
+    function generateRoomCode() {
+      const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+      let code = "";
+      for (let i = 0; i < 5; i++) {
+        code += chars.charAt(Math.floor(Math.random() * chars.length));
+      }
+      return code;
+    }
+
+    // Create Teacher Room
+    async function createTeacherRoom(gradeMode = '9th', roundDuration = 9) {
+      const code = generateRoomCode();
+      state.roomCode = code;
+      state.gradeMode = gradeMode;
+
+      const initialRoom = {
+        roomCode: code,
+        teacherId: currentUser ? currentUser.uid : 'local-teacher',
+        gradeMode: gradeMode,
+        status: 'lobby', // 'lobby' | 'active' | 'revealed' | 'completed'
+        currentRound: 1,
+        roundDurationMinutes: roundDuration,
+        roundEndTime: null,
+        metrics: {
+          profit: 65,
+          mortalityAwareness: 20,
+          abolitionPressure: 25,
+          consensus: 40
+        },
+        createdAt: Date.now()
+      };
+
+      if (firebaseAvailable && currentUser) {
+        try {
+          // RULE 1: Strict path /artifacts/{appId}/public/data/{collectionName}/{docId}
+          const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'atlantic_rooms', code);
+          await setDoc(roomRef, initialRoom);
+          subscribeToRoom(code);
+          state.view = 'teacher';
+          showToast(`Classroom Session ${code} created! Project this screen for students.`, 'success');
+          render();
+        } catch (err) {
+          console.error("Error creating room:", err);
+          showToast("Failed to create cloud room: " + err.message, "error");
+        }
+      } else {
+        // Fallback local room
+        state.roomData = initialRoom;
+        state.view = 'teacher';
+        render();
+      }
+    }
+
+    // Join Student Session
+    async function joinStudentSession(rawCode, studentName) {
+      const code = (rawCode || '').trim().toUpperCase();
+      const name = (studentName || '').trim();
+      if (code.length < 4 || !name) {
+        showToast("Please enter both a valid Room Code and your Name.", "warning");
+        return;
+      }
+
+      if (!firebaseAvailable || !currentUser) {
+        showToast("Cloud multiplayer requires active connection. Try Solo Preview Mode to explore!", "warning");
+        return;
+      }
+
+      try {
+        const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'atlantic_rooms', code);
+        const roomSnap = await getDoc(roomRef);
+
+        if (!roomSnap.exists()) {
+          showToast(`Session "${code}" not found. Check the Room Code on your teacher's screen.`, "error");
+          return;
+        }
+
+        const room = roomSnap.data();
+        state.roomCode = code;
+        state.gradeMode = room.gradeMode || '9th';
+        state.myStudentName = name;
+        state.myPlayerId = currentUser.uid;
+
+        // Check existing players in this room to prevent duplicate role assignments
+        // RULE 2: Simple collection query, filter in JS memory
+        const playersCol = collection(db, 'artifacts', appId, 'public', 'data', `atlantic_players_${code}`);
+        // We'll subscribe first or check existing player doc
+        const myPlayerRef = doc(db, 'artifacts', appId, 'public', 'data', `atlantic_players_${code}`, currentUser.uid);
+        const existingSnap = await getDoc(myPlayerRef);
+
+        if (existingSnap.exists()) {
+          // Rejoining student
+          const pData = existingSnap.data();
+          state.selectedOption = pData.decisions?.[room.currentRound]?.optionId || null;
+          state.draftBrief = pData.decisions?.[room.currentRound]?.brief || '';
+          subscribeToRoom(code);
+          state.view = 'student';
+          showToast(`Welcome back, ${name}! Restored your role dossier.`, 'success');
+          render();
+          return;
+        }
+
+        // Subscribe briefly or fetch snapshot via onSnapshot once to see taken roles
+        const takenRoleIds = new Set();
+        await new Promise((resolve) => {
+          const unsub = onSnapshot(playersCol, (snap) => {
+            snap.forEach(d => {
+              const data = d.data();
+              if (data.roleId) takenRoleIds.add(data.roleId);
+            });
+            unsub();
+            resolve();
+          }, (err) => {
+            console.error("Snapshot error:", err);
+            resolve();
+          });
+        });
+
+        // Pick first unassigned role out of the 26 roles
+        let assignedRole = ROLES_CATALOG.find(r => !takenRoleIds.has(r.id));
+        if (!assignedRole) {
+          // If >26 students join, wrap cleanly
+          assignedRole = ROLES_CATALOG[takenRoleIds.size % ROLES_CATALOG.length];
+        }
+
+        const newPlayer = {
+          uid: currentUser.uid,
+          name: name,
+          roleId: assignedRole.id,
+          roleTitle: assignedRole.title,
+          faction: assignedRole.faction,
+          metrics: { ...assignedRole.metrics },
+          decisions: {}, // roundNumber -> { optionId, brief, submittedAt }
+          joinedAt: Date.now()
+        };
+
+        await setDoc(myPlayerRef, newPlayer);
+        subscribeToRoom(code);
+        state.view = 'student';
+        showToast(`Assigned Role: ${assignedRole.title}`, 'success');
+        render();
+
+      } catch (err) {
+        console.error("Join error:", err);
+        showToast("Error joining session: " + err.message, "error");
+      }
+    }
+
+    // Real-time Listeners for Room and Players
+    function subscribeToRoom(code) {
+      if (state.unsubscribeRoom) state.unsubscribeRoom();
+      if (state.unsubscribePlayers) state.unsubscribePlayers();
+      if (!firebaseAvailable || !currentUser) return;
+
+      const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'atlantic_rooms', code);
+      state.unsubscribeRoom = onSnapshot(roomRef, (docSnap) => {
+        if (docSnap.exists()) {
+          const prevRound = state.roomData?.currentRound;
+          const prevStatus = state.roomData?.status;
+          state.roomData = docSnap.data();
+          state.gradeMode = state.roomData.gradeMode || '9th';
+
+          // Reset student draft inputs if round advanced
+          if (prevRound && prevRound !== state.roomData.currentRound) {
+            const myPlayer = state.players[state.myPlayerId];
+            const existingDec = myPlayer?.decisions?.[state.roomData.currentRound];
+            state.selectedOption = existingDec ? existingDec.optionId : null;
+            state.draftBrief = existingDec ? existingDec.brief : '';
+            showToast(`Round ${state.roomData.currentRound} has begun!`, 'info');
+          } else if (prevStatus !== 'revealed' && state.roomData.status === 'revealed') {
+            showToast(`Round ${state.roomData.currentRound} results revealed on the Smartboard!`, 'info');
+          }
+
+          syncTimerWithRoom();
+          render();
+        }
+      }, (error) => {
+        console.error("Room onSnapshot error:", error);
+      });
+
+      const playersCol = collection(db, 'artifacts', appId, 'public', 'data', `atlantic_players_${code}`);
+      state.unsubscribePlayers = onSnapshot(playersCol, (querySnap) => {
+        const updatedPlayers = {};
+        querySnap.forEach((docItem) => {
+          updatedPlayers[docItem.id] = docItem.data();
+        });
+        state.players = updatedPlayers;
+        render();
+      }, (error) => {
+        console.error("Players onSnapshot error:", error);
+      });
+    }
+
+    // Timer Synchronization
+    function syncTimerWithRoom() {
+      if (state.timerInterval) clearInterval(state.timerInterval);
+      if (!state.roomData || state.roomData.status !== 'active' || !state.roomData.roundEndTime) {
+        return;
+      }
+      const updateTick = () => {
+        const diff = Math.max(0, Math.floor((state.roomData.roundEndTime - Date.now()) / 1000));
+        state.remainingSeconds = diff;
+        const timerEls = document.querySelectorAll('.live-round-timer');
+        timerEls.forEach(el => {
+          el.textContent = formatTime(diff);
+          if (diff <= 60) {
+            el.classList.add('text-crimson', 'animate-pulse');
+          } else {
+            el.classList.remove('text-crimson', 'animate-pulse');
+          }
+        });
+      };
+      updateTick();
+      state.timerInterval = setInterval(updateTick, 1000);
+    }
+
+    function formatTime(secs) {
+      const m = Math.floor(secs / 60);
+      const s = secs % 60;
+      return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    }
+
+    // =========================================================================
+    // 4. TEACHER COMMAND ACTIONS & STUDENT SUBMISSION LOGIC
+    // =========================================================================
+
+    async function teacherUpdateRoom(updates) {
+      if (state.view === 'solo_demo') {
+        state.roomData = { ...state.roomData, ...updates };
+        syncTimerWithRoom();
+        render();
+        return;
+      }
+      if (!firebaseAvailable || !currentUser || !state.roomCode) return;
+      try {
+        const roomRef = doc(db, 'artifacts', appId, 'public', 'data', 'atlantic_rooms', state.roomCode);
+        await updateDoc(roomRef, updates);
+      } catch (err) {
+        console.error("Teacher update error:", err);
+        showToast("Could not update session state.", "error");
+      }
+    }
+
+    async function teacherStartSimulation() {
+      const dur = state.roomData?.roundDurationMinutes || 9;
+      await teacherUpdateRoom({
+        status: 'active',
+        currentRound: 1,
+        roundEndTime: Date.now() + dur * 60 * 1000
+      });
+      showToast("Simulation started! Round 1 is live.", "success");
+    }
+
+    async function teacherRevealRound() {
+      if (!state.roomData) return;
+      const roundNum = state.roomData.currentRound;
+      const roundDef = ROUNDS_DATA[roundNum - 1];
+      const playerList = Object.values(state.players);
+
+      // Calculate aggregated vote impact on global Atlantic indices
+      let dProfit = 0, dMortality = 0, dAbolition = 0, dConsensus = 0;
+      let voteCount = 0;
+
+      playerList.forEach(p => {
+        const dec = p.decisions?.[roundNum];
+        if (dec && dec.optionId) {
+          const opt = roundDef.options.find(o => o.id === dec.optionId);
+          if (opt) {
+            dProfit += opt.effects.profit;
+            dMortality += opt.effects.mortalityAwareness;
+            dAbolition += opt.effects.abolitionPressure;
+            dConsensus += opt.effects.consensus;
+            voteCount++;
+          }
+        }
+      });
+
+      const currentMetrics = state.roomData.metrics || { profit: 65, mortalityAwareness: 20, abolitionPressure: 25, consensus: 40 };
+      const divisor = Math.max(1, voteCount);
+
+      const clamp = (val) => Math.max(5, Math.min(100, Math.round(val)));
+      const newMetrics = {
+        profit: clamp(currentMetrics.profit + (dProfit / divisor) * 1.4),
+        mortalityAwareness: clamp(currentMetrics.mortalityAwareness + (dMortality / divisor) * 1.4),
+        abolitionPressure: clamp(currentMetrics.abolitionPressure + (dAbolition / divisor) * 1.4),
+        consensus: clamp(currentMetrics.consensus + (dConsensus / divisor) * 1.4)
+      };
+
+      await teacherUpdateRoom({
+        status: 'revealed',
+        metrics: newMetrics
+      });
+      showToast(`Round ${roundNum} locked & global Atlantic indices updated!`, 'success');
+    }
+
+    async function teacherNextRound() {
+      if (!state.roomData) return;
+      const nextR = state.roomData.currentRound + 1;
+      if (nextR > 5) {
+        await teacherUpdateRoom({ status: 'completed', roundEndTime: null });
+        showToast("Simulation Complete! Debrief Dossiers generated for all students.", "success");
+        return;
+      }
+      const dur = state.roomData.roundDurationMinutes || 9;
+      await teacherUpdateRoom({
+        status: 'active',
+        currentRound: nextR,
+        roundEndTime: Date.now() + dur * 60 * 1000
+      });
+      showToast(`Advanced to Round ${nextR}!`, 'info');
+    }
+
+    async function studentSubmitDecision() {
+      if (!state.selectedOption) {
+        showToast("Please select a policy position before submitting.", "warning");
+        return;
+      }
+      const trimmedBrief = (state.draftBrief || '').trim();
+      if (trimmedBrief.length < 10) {
+        showToast("Please write a 1–2 sentence Primary Source Evidence Brief.", "warning");
+        return;
+      }
+
+      const roundNum = state.roomData.currentRound;
+      const decisionPayload = {
+        optionId: state.selectedOption,
+        brief: trimmedBrief,
+        submittedAt: Date.now()
+      };
+
+      if (state.view === 'solo_demo') {
+        const pId = 'solo-student';
+        const p = state.players[pId];
+        p.decisions[roundNum] = decisionPayload;
+        showToast(`Decision & Evidence Brief logged for Round ${roundNum}!`, 'success');
+        render();
+        return;
+      }
+
+      if (!firebaseAvailable || !currentUser || !state.roomCode) return;
+
+      try {
+        const myPlayerRef = doc(db, 'artifacts', appId, 'public', 'data', `atlantic_players_${state.roomCode}`, currentUser.uid);
+        const myPlayer = state.players[currentUser.uid];
+        const updatedDecisions = { ...(myPlayer?.decisions || {}), [roundNum]: decisionPayload };
+        await updateDoc(myPlayerRef, { decisions: updatedDecisions });
+        showToast(`Decision & Evidence Brief transmitted to the Royal Inquiry!`, 'success');
+        render();
+      } catch (err) {
+        console.error("Submit error:", err);
+        showToast("Submission failed: " + err.message, "error");
+      }
+    }
+
+    // Solo Demo Mode Setup (Teacher can test both views immediately)
+    function startSoloDemoMode() {
+      state.view = 'solo_demo';
+      state.roomCode = 'DEMO1';
+      state.gradeMode = '9th';
+      state.myPlayerId = 'solo-student';
+      state.soloRoleIndex = 0;
+      const role1 = ROLES_CATALOG[0];
+      const role2 = ROLES_CATALOG[4];
+      const role3 = ROLES_CATALOG[3];
+
+      state.roomData = {
+        roomCode: 'DEMO1',
+        gradeMode: '9th',
+        status: 'active',
+        currentRound: 1,
+        roundDurationMinutes: 9,
+        roundEndTime: Date.now() + 9 * 60 * 1000,
+        metrics: {
+          profit: 65,
+          mortalityAwareness: 24,
+          abolitionPressure: 28,
+          consensus: 42
+        }
+      };
+
+      state.players = {
+        'solo-student': {
+          uid: 'solo-student',
+          name: 'You (Preview Student)',
+          roleId: role1.id,
+          roleTitle: role1.title,
+          faction: role1.faction,
+          metrics: { ...role1.metrics },
+          decisions: {}
+        },
+        'bot-2': {
+          uid: 'bot-2',
+          name: 'Elena R. (Classmate)',
+          roleId: role2.id,
+          roleTitle: role2.title,
+          faction: role2.faction,
+          metrics: { ...role2.metrics },
+          decisions: {
+            1: {
+              optionId: 'B',
+              brief: 'While pre-1500s slavery existed in Africa, European sugar plantations in Brazil and the Caribbean created a massive new commercial demand.',
+              submittedAt: Date.now() - 12000
+            }
+          }
+        },
+        'bot-3': {
+          uid: 'bot-3',
+          name: 'Marcus T. (Classmate)',
+          roleId: role3.id,
+          roleTitle: role3.title,
+          faction: role3.faction,
+          metrics: { ...role3.metrics },
+          decisions: {
+            1: {
+              optionId: 'A',
+              brief: 'Unlike pre-1500s systems where captives could sometimes integrate or gain freedom, the post-1526 Atlantic system branded 12.5 million Africans as permanent property.',
+              submittedAt: Date.now() - 5000
+            }
+          }
+        }
+      };
+
+      state.selectedOption = null;
+      state.draftBrief = '';
+      syncTimerWithRoom();
+      showToast("Solo Preview Mode Active: Switch between Teacher Smartboard & Student Device views anytime!", "info");
+      render();
+    }
+
+    // =========================================================================
+    // 5. UI COMPONENTS & INTERACTIVE SVG TRIANGLE TRADE MAP
+    // =========================================================================
+
+    function renderGlossaryHelper(text) {
+      if (state.gradeMode !== '9th') return text;
+      let enriched = text;
+      Object.keys(GLOSSARY_TERMS).forEach(term => {
+        const regex = new RegExp(`\\b(${term})\\b`, 'gi');
+        enriched = enriched.replace(regex, (match) => {
+          return `<span class="underline decoration-dotted decoration-brass font-semibold cursor-help group relative text-navy" title="${GLOSSARY_TERMS[term]}">${match}<span class="hidden group-hover:block absolute bottom-full left-1/2 -translate-x-1/2 mb-1 w-56 p-2 bg-navy text-parchment text-xs font-normal rounded-lg shadow-xl z-30 pointer-events-none">${GLOSSARY_TERMS[term]}</span></span>`;
+        });
+      });
+      return enriched;
+    }
+
+    function renderAtlanticTriangleMap(metrics) {
+      const m = metrics || { profit: 65, mortalityAwareness: 20, abolitionPressure: 25, consensus: 40 };
+      // Flow thickness dynamically responds to class metrics
+      const middlePassageWidth = Math.max(2.5, Math.round((100 - m.abolitionPressure) / 14));
+      const awarenessGlow = m.mortalityAwareness > 55 ? '#8B2635' : '#D49B45';
+      const goodsWidth = Math.max(2, Math.round(m.profit / 18));
+
+      return `
+        <div class="relative w-full bg-[#0B1B30] rounded-xl overflow-hidden border border-brass/40 shadow-inner">
+          <div class="absolute top-3 left-3 z-10 bg-navy/90 backdrop-blur-sm border border-brass/40 px-3 py-1.5 rounded-lg">
+            <div class="text-[10px] uppercase tracking-widest text-brassLight font-bold">Live Atlantic System Cartography</div>
+            <div class="text-xs text-parchment/90">1526–19th Century Flows • ~12.5M Embarked</div>
+          </div>
+
+          <svg viewBox="0 0 800 410" class="w-full h-auto block select-none">
+            <defs>
+              <radialGradient id="oceanGrad" cx="50%" cy="50%" r="70%">
+                <stop offset="0%" stop-color="#153256" />
+                <stop offset="100%" stop-color="#091526" />
+              </radialGradient>
+              <marker id="arrowBrass" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+                <path d="M0,0 L6,3 L0,6 Z" fill="#D49B45" />
+              </marker>
+              <marker id="arrowCrimson" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+                <path d="M0,0 L6,3 L0,6 Z" fill="${awarenessGlow}" />
+              </marker>
+              <marker id="arrowEmerald" markerWidth="6" markerHeight="6" refX="5" refY="3" orient="auto">
+                <path d="M0,0 L6,3 L0,6 Z" fill="#34D399" />
+              </marker>
+            </defs>
+
+            <!-- Ocean Background -->
+            <rect width="800" height="410" fill="url(#oceanGrad)" />
+
+            <!-- Latitude/Longitude Rhumb Lines -->
+            <g stroke="#294D7A" stroke-width="0.6" stroke-dasharray="3 3" opacity="0.5">
+              <line x1="0" y1="90" x2="800" y2="90" />
+              <line x1="0" y1="205" x2="800" y2="205" />
+              <line x1="0" y1="320" x2="800" y2="320" />
+              <line x1="200" y1="0" x2="200" y2="410" />
+              <line x1="420" y1="0" x2="420" y2="410" />
+              <line x1="620" y1="0" x2="620" y2="410" />
+            </g>
+
+            <!-- Stylized Continents -->
+            <!-- North America -->
+            <path d="M40,30 L220,30 L245,95 L195,145 L165,175 L130,175 L100,140 L55,115 Z" fill="#2A3F36" stroke="#4D6E5E" stroke-width="1.2" />
+            <!-- Caribbean Islands -->
+            <circle cx="195" cy="195" r="5" fill="#3A594B" />
+            <circle cx="212" cy="202" r="4" fill="#3A594B" />
+            <circle cx="228" cy="208" r="3.5" fill="#3A594B" />
+            <!-- South America -->
+            <path d="M210,225 L295,235 L345,285 L310,375 L255,395 L230,320 L195,260 Z" fill="#2A3F36" stroke="#4D6E5E" stroke-width="1.2" />
+            <!-- Europe -->
+            <path d="M510,20 L660,20 L675,95 L595,110 L545,105 L520,75 Z" fill="#364152" stroke="#64748B" stroke-width="1.2" />
+            <!-- Britain -->
+            <path d="M518,48 L534,45 L538,68 L516,70 Z" fill="#475569" stroke="#D49B45" stroke-width="1.2" />
+            <!-- Africa -->
+            <path d="M515,130 L640,125 L715,185 L685,335 L625,365 L590,270 L535,235 L495,195 Z" fill="#3D352A" stroke="#8C734B" stroke-width="1.2" />
+
+            <!-- LEG 1: Europe -> West Africa (Textiles, Rum, Firearms) -->
+            <path d="M526,68 Q480,125 535,195" fill="none" stroke="#D49B45" stroke-width="${goodsWidth}" class="trade-flow-line" marker-end="url(#arrowBrass)" />
+            <text x="415" y="132" fill="#FDE68A" font-size="10" font-weight="600">1. Textiles, Rum &amp; Firearms</text>
+
+            <!-- LEG 2A: Middle Passage -> Caribbean & North America -->
+            <path d="M532,205 Q370,195 235,202" fill="none" stroke="${awarenessGlow}" stroke-width="${middlePassageWidth}" class="trade-flow-line" marker-end="url(#arrowCrimson)" />
+            <!-- LEG 2B: Middle Passage -> Brazil (>40% of total volume) -->
+            <path d="M555,235 Q440,275 335,280" fill="none" stroke="${awarenessGlow}" stroke-width="${middlePassageWidth + 1.5}" class="trade-flow-line" marker-end="url(#arrowCrimson)" />
+            <text x="330" y="226" fill="#FCA5A5" font-size="10.5" font-weight="700">2. Middle Passage (~15% Mortality)</text>
+            <text x="355" y="298" fill="#FCA5A5" font-size="9.5" font-weight="600">&gt;8 in 10 to Brazil &amp; Caribbean</text>
+
+            <!-- LEG 3: Americas -> Europe (Sugar, Tobacco, Cotton) -->
+            <path d="M225,185 Q350,95 515,62" fill="none" stroke="#34D399" stroke-width="${goodsWidth}" class="trade-flow-line" marker-end="url(#arrowEmerald)" />
+            <text x="275" y="102" fill="#A7F3D0" font-size="10" font-weight="600">3. Sugar, Tobacco &amp; Cotton</text>
+
+            <!-- Key Historical Nodes -->
+            <g>
+              <circle cx="526" cy="62" r="4.5" fill="#F59E0B" />
+              <text x="542" y="58" fill="#F8F5EE" font-size="10" font-weight="700">London / Liverpool</text>
+            </g>
+            <g>
+              <circle cx="538" cy="204" r="5" fill="#EF4444" />
+              <text x="548" y="207" fill="#F8F5EE" font-size="10" font-weight="700">Cape Coast / Oyo</text>
+            </g>
+            <g>
+              <circle cx="215" cy="198" r="4.5" fill="#10B981" />
+              <text x="125" y="216" fill="#F8F5EE" font-size="10" font-weight="700">Caribbean</text>
+            </g>
+            <g>
+              <circle cx="328" cy="282" r="5" fill="#10B981" />
+              <text x="255" y="316" fill="#F8F5EE" font-size="10" font-weight="700">Brazil (Avg. Life: 23 yrs)</text>
+            </g>
+          </svg>
+        </div>
+      `;
+    }
+
+    function renderGlobalMeters(metrics) {
+      const m = metrics || { profit: 65, mortalityAwareness: 20, abolitionPressure: 25, consensus: 40 };
+      const items = [
+        { label: "Mercantilist Profit Index", val: m.profit, color: "bg-amber-600", text: "text-amber-800" },
+        { label: "Human Cost / Mortality Awareness", val: m.mortalityAwareness, color: "bg-crimson", text: "text-crimson" },
+        { label: "Public Abolitionist Pressure", val: m.abolitionPressure, color: "bg-navy", text: "text-navy" },
+        { label: "Imperial Policy Consensus", val: m.consensus, color: "bg-forest", text: "text-forest" }
+      ];
+      return `
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          ${items.map(item => `
+            <div class="parchment-card rounded-xl p-3.5">
+              <div class="flex justify-between items-center mb-1.5">
+                <span class="text-xs font-semibold text-slate-700">${item.label}</span>
+                <span class="text-sm font-bold ${item.text}">${item.val}%</span>
+              </div>
+              <div class="w-full h-2.5 bg-parchmentDark rounded-full overflow-hidden">
+                <div class="${item.color} h-full rounded-full transition-all duration-700" style="width: ${item.val}%"></div>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 6. VIEW RENDERERS (LANDING, TEACHER SMARTBOARD, STUDENT DEVICE)
+    // =========================================================================
+
+    function renderLandingView() {
+      return `
+        <div class="flex-1 flex flex-col justify-between">
+          <!-- Top Banner -->
+          <header class="bg-navy text-parchment border-b-2 border-brass py-4 px-6 shadow-md">
+            <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-4">
+              <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-full bg-brass/20 border border-brass flex items-center justify-center text-brassLight font-serif-display font-bold text-xl">
+                  ⚓
+                </div>
+                <div>
+                  <div class="text-[11px] uppercase tracking-widest text-brassLight font-semibold">World History Interactive Inquiry • 1770s–1780s</div>
+                  <h1 class="font-serif-display text-xl sm:text-2xl font-bold tracking-tight">The Atlantic System: Voices, Forces &amp; The Middle Passage</h1>
+                </div>
+              </div>
+              <button id="btn-solo-demo" class="px-4 py-2 rounded-xl bg-brass hover:bg-brassLight text-navy font-semibold text-sm shadow transition cursor-pointer">
+                ✦ Solo Preview / Demo Mode
+              </button>
+            </div>
+          </header>
+
+          <!-- Main Split Cards -->
+          <main class="max-w-5xl mx-auto w-full px-4 py-8 sm:py-12 grid grid-cols-1 md:grid-cols-2 gap-6 items-stretch">
+            
+            <!-- Student Join Card -->
+            <div class="parchment-card rounded-2xl p-6 sm:p-8 flex flex-col justify-between">
+              <div>
+                <span class="inline-block px-3 py-1 rounded-full bg-navy/10 text-navy text-xs font-bold uppercase tracking-wider mb-3">
+                  Student Terminal (Up to 26 Roles)
+                </span>
+                <h2 class="font-serif-display text-2xl sm:text-3xl font-bold text-navy mb-2">Join Classroom Inquiry</h2>
+                <p class="text-sm text-slate-600 mb-6 leading-relaxed">
+                  Enter the 5-character Room Code displayed on your teacher's screen. You will be assigned a unique historical investigator, economist, legal scholar, or Atlantic observer role.
+                </p>
+
+                <div class="space-y-4">
+                  <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">Classroom Room Code</label>
+                    <input id="input-room-code" type="text" maxlength="6" placeholder="e.g. ATL84"
+                      class="w-full px-4 py-3 rounded-xl bg-white border border-slate-300 focus:border-brass focus:ring-2 focus:ring-brass/30 outline-none font-mono text-lg uppercase tracking-widest text-navy font-bold" />
+                  </div>
+                  <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">Your First Name &amp; Last Initial</label>
+                    <input id="input-student-name" type="text" maxlength="28" placeholder="e.g. Jordan M."
+                      class="w-full px-4 py-3 rounded-xl bg-white border border-slate-300 focus:border-brass focus:ring-2 focus:ring-brass/30 outline-none text-base text-ink" />
+                  </div>
+                </div>
+              </div>
+
+              <button id="btn-join-student" class="mt-6 w-full py-3.5 px-6 rounded-xl bg-navy hover:bg-navyLight text-parchment font-semibold text-base shadow-lg transition cursor-pointer flex items-center justify-center gap-2">
+                <span>Receive Role Dossier &amp; Enter</span>
+                <span>→</span>
+              </button>
+            </div>
+
+            <!-- Teacher Create Card -->
+            <div class="parchment-card rounded-2xl p-6 sm:p-8 flex flex-col justify-between border-2 border-brass/60">
+              <div>
+                <span class="inline-block px-3 py-1 rounded-full bg-brass/20 text-amber-900 text-xs font-bold uppercase tracking-wider mb-3">
+                  Educator Command &amp; Smartboard
+                </span>
+                <h2 class="font-serif-display text-2xl sm:text-3xl font-bold text-navy mb-2">Launch Teacher Session</h2>
+                <p class="text-sm text-slate-600 mb-5 leading-relaxed">
+                  Host a synchronized 45-minute (5-round) classroom simulation. Control pacing, monitor live student submissions, and project the live Atlantic map and primary-source feed.
+                </p>
+
+                <div class="space-y-4">
+                  <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1.5">Curriculum Scaffolding Mode</label>
+                    <div class="grid grid-cols-2 gap-2.5">
+                      <button type="button" data-grade="9th" class="grade-toggle-btn px-3 py-2.5 rounded-xl border-2 border-navy bg-navy text-parchment text-xs font-semibold text-left transition cursor-pointer">
+                        <div class="font-bold">9th Grade Scaffolding</div>
+                        <div class="text-[11px] opacity-80 mt-0.5">Inline glossary tooltips &amp; guided prompts</div>
+                      </button>
+                      <button type="button" data-grade="12th" class="grade-toggle-btn px-3 py-2.5 rounded-xl border-2 border-slate-300 bg-white text-slate-700 text-xs font-semibold text-left transition cursor-pointer">
+                        <div class="font-bold">12th Grade Analytical</div>
+                        <div class="text-[11px] opacity-80 mt-0.5">Primary-source citation &amp; historiography focus</div>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-slate-700 mb-1">Minutes Per Round (5 Rounds Total)</label>
+                    <select id="select-round-duration" class="w-full px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-sm font-medium text-navy outline-none focus:border-brass">
+                      <option value="8">8 Minutes / Round (~40 Min Session)</option>
+                      <option value="9" selected>9 Minutes / Round (~45 Min Session)</option>
+                      <option value="10">10 Minutes / Round (~50 Min Session)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <button id="btn-create-teacher" class="mt-6 w-full py-3.5 px-6 rounded-xl bg-brass hover:bg-brassLight text-navy font-bold text-base shadow-lg transition cursor-pointer flex items-center justify-center gap-2">
+                <span>Generate Classroom Room Code</span>
+                <span>★</span>
+              </button>
+            </div>
+          </main>
+
+          <!-- Pedagogical Grounding Footer -->
+          <footer class="max-w-5xl mx-auto w-full px-4 pb-8">
+            <div class="bg-white/70 border border-slate-200 rounded-xl p-4 text-xs text-slate-600 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div>
+                <strong class="text-navy">Historical Evidence Base:</strong> Grounded in OER Project World History (Jake Thurman) and primary accounts by Ottobah Cugoano (1787), John Newton (1788), Olaudah Equiano (1789), Sibell (1799), Mahommah Gardo Baquaqua (1854), and Phillis Wheatley (1773).
+              </div>
+              <span class="shrink-0 px-2.5 py-1 rounded bg-emerald-50 text-forest border border-emerald-200 font-semibold">
+                26 Unique Investigator &amp; Observer Roles
+              </span>
+            </div>
+          </footer>
+        </div>
+      `;
+    }
+
+    function renderTeacherDashboard() {
+      const room = state.roomData;
+      const roundNum = room.currentRound || 1;
+      const roundDef = ROUNDS_DATA[roundNum - 1] || ROUNDS_DATA[0];
+      const playerList = Object.values(state.players);
+      const submittedCount = playerList.filter(p => p.decisions?.[roundNum]).length;
+
+      // Aggregate Option Votes for Current Round
+      const voteTally = { A: 0, B: 0, C: 0 };
+      const recentBriefs = [];
+      playerList.forEach(p => {
+        const dec = p.decisions?.[roundNum];
+        if (dec) {
+          if (voteTally[dec.optionId] !== undefined) voteTally[dec.optionId]++;
+          recentBriefs.push({
+            studentName: p.name,
+            roleTitle: p.roleTitle,
+            faction: p.faction,
+            optionId: dec.optionId,
+            brief: dec.brief,
+            submittedAt: dec.submittedAt
+          });
+        }
+      });
+      recentBriefs.sort((a, b) => b.submittedAt - a.submittedAt);
+
+      return `
+        <div class="flex-1 flex flex-col">
+          <!-- Top Teacher Command Bar -->
+          <header class="bg-navy text-parchment border-b-2 border-brass px-4 sm:px-6 py-3 shadow-md">
+            <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                <span class="px-3 py-1 rounded-lg bg-brass text-navy font-mono font-extrabold text-lg tracking-widest shadow">
+                  CODE: ${room.roomCode}
+                </span>
+                <button id="btn-copy-code" class="text-xs px-2.5 py-1.5 rounded-lg bg-navyLight hover:bg-slate-700 text-parchment border border-brass/40 cursor-pointer">
+                  Copy Code
+                </button>
+                <div class="hidden md:block border-l border-slate-600 pl-3">
+                  <div class="text-[11px] text-brassLight uppercase font-bold">Round ${roundNum} of 5 • ${room.gradeMode} Mode</div>
+                  <div class="font-serif-display font-bold text-base">${roundDef.title}</div>
+                </div>
+              </div>
+
+              <!-- Live Timer & Pacing Controls -->
+              <div class="flex flex-wrap items-center gap-2 sm:gap-3">
+                <div class="px-3.5 py-1.5 rounded-xl bg-navyLight border border-brass/50 flex items-center gap-2">
+                  <span class="text-xs text-slate-300 uppercase">Timer:</span>
+                  <span class="live-round-timer font-mono font-bold text-lg text-brassLight">
+                    ${room.status === 'active' ? formatTime(state.remainingSeconds) : (room.status === 'lobby' ? 'LOBBY' : 'LOCKED')}
+                  </span>
+                </div>
+
+                ${room.status === 'lobby' ? `
+                  <button id="btn-start-sim" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow cursor-pointer">
+                    ▶ Start Simulation (Round 1)
+                  </button>
+                ` : ''}
+
+                ${room.status === 'active' ? `
+                  <button id="btn-reveal-round" class="px-4 py-2 rounded-xl bg-brass hover:bg-brassLight text-navy font-bold text-sm shadow cursor-pointer">
+                    Lock &amp; Reveal Round ${roundNum} Results
+                  </button>
+                ` : ''}
+
+                ${room.status === 'revealed' ? `
+                  <button id="btn-next-round" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm shadow cursor-pointer">
+                    ${roundNum < 5 ? `Advance to Round ${roundNum + 1} →` : 'Finish & Generate Debrief Dossiers ★'}
+                  </button>
+                ` : ''}
+
+                ${state.view === 'solo_demo' ? `
+                  <button id="btn-switch-to-student" class="px-3 py-2 rounded-xl bg-white text-navy font-bold text-xs shadow cursor-pointer">
+                    Switch to Student View
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+          </header>
+
+          <!-- Sub-Navigation Tabs -->
+          <div class="bg-parchmentDark border-b border-brass/30 px-4 sm:px-6">
+            <div class="max-w-7xl mx-auto flex gap-2 overflow-x-auto py-2">
+              ${[
+                { id: 'overview', label: 'Smartboard Map & Live Indices' },
+                { id: 'roster', label: `Live Student Roster (${submittedCount}/${playerList.length} Submitted)` },
+                { id: 'feed', label: `Primary Source Evidence Feed (${recentBriefs.length})` },
+                { id: 'debrief', label: 'Next-Class Debrief Summary' }
+              ].map(t => `
+                <button data-ttab="${t.id}" class="teacher-tab-btn px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap transition cursor-pointer ${state.teacherTab === t.id ? 'bg-navy text-parchment shadow' : 'text-slate-700 hover:bg-white/60'}">
+                  ${t.label}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- Main Teacher Workspace -->
+          <main class="max-w-7xl mx-auto w-full p-4 sm:p-6 space-y-6 flex-1">
+            <!-- Global Indices Always Visible on Smartboard -->
+            ${renderGlobalMeters(room.metrics)}
+
+            ${state.teacherTab === 'overview' ? `
+              <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                <!-- Left 7 Cols: Interactive Atlantic Map -->
+                <div class="lg:col-span-7 space-y-4">
+                  ${renderAtlanticTriangleMap(room.metrics)}
+                  
+                  <!-- Round Historical Briefing Card for Smartboard -->
+                  <div class="parchment-card rounded-xl p-5">
+                    <div class="flex items-center justify-between mb-2">
+                      <span class="text-xs font-bold uppercase tracking-wider text-brass">Round ${roundNum} Historical Briefing • ${roundDef.era}</span>
+                      <span class="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-navy/10 text-navy">${submittedCount} of ${playerList.length} Students Logged</span>
+                    </div>
+                    <h3 class="font-serif-display text-xl font-bold text-navy mb-2">${roundDef.title}</h3>
+                    <p class="text-sm text-slate-700 leading-relaxed">${roundDef.summary}</p>
+                  </div>
+                </div>
+
+                <!-- Right 5 Cols: Live Vote Breakdown & Latest Evidence Dispatches -->
+                <div class="lg:col-span-5 space-y-4">
+                  <div class="parchment-card rounded-xl p-5">
+                    <h3 class="font-serif-display text-lg font-bold text-navy mb-1">Inquiry Policy Vote Tally</h3>
+                    <p class="text-xs text-slate-600 mb-4">${roundDef.question}</p>
+
+                    <div class="space-y-3">
+                      ${roundDef.options.map(opt => {
+                        const count = voteTally[opt.id] || 0;
+                        const pct = playerList.length > 0 ? Math.round((count / playerList.length) * 100) : 0;
+                        const showCounts = room.status === 'revealed' || room.status === 'completed' || submittedCount === playerList.length;
+                        return `
+                          <div class="p-3 rounded-xl bg-white/80 border border-slate-200">
+                            <div class="flex justify-between items-start gap-2 mb-1">
+                              <span class="text-xs font-bold text-navy"><span class="inline-block w-5 h-5 rounded bg-navy text-parchment text-center leading-5 mr-1.5">${opt.id}</span>${opt.label}</span>
+                              <span class="text-xs font-bold text-brass shrink-0">${showCounts ? `${count} votes (${pct}%)` : 'Hidden until reveal'}</span>
+                            </div>
+                            <p class="text-xs text-slate-600 mb-2">${opt.desc}</p>
+                            <div class="w-full h-2 bg-parchmentDark rounded-full overflow-hidden">
+                              <div class="bg-navy h-full transition-all duration-500" style="width: ${showCounts ? pct : 0}%"></div>
+                            </div>
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+
+                  <!-- Latest Student Dispatches Preview -->
+                  <div class="parchment-card rounded-xl p-5">
+                    <div class="flex justify-between items-center mb-3">
+                      <h3 class="font-serif-display text-lg font-bold text-navy">Live Student Evidence Dispatches</h3>
+                      <button data-ttab="feed" class="teacher-tab-btn text-xs font-semibold text-brass hover:underline cursor-pointer">View All →</button>
+                    </div>
+                    <div class="space-y-2.5 max-h-60 overflow-y-auto custom-scrollbar pr-1">
+                      ${recentBriefs.length === 0 ? `
+                        <p class="text-xs text-slate-500 italic py-4 text-center">Waiting for students to transmit their Primary Source Evidence Briefs...</p>
+                      ` : recentBriefs.slice(0, 4).map(b => `
+                        <div class="p-3 rounded-lg bg-white border-l-4 border-brass shadow-sm">
+                          <div class="flex justify-between items-center text-[11px] font-bold text-navy mb-1">
+                            <span>${b.roleTitle} (${b.studentName})</span>
+                            <span class="px-1.5 py-0.5 rounded bg-navy/10">Position ${b.optionId}</span>
+                          </div>
+                          <p class="text-xs text-slate-700 italic">"${b.brief}"</p>
+                        </div>
+                      `).join('')}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ` : ''}
+
+            ${state.teacherTab === 'roster' ? `
+              <div class="parchment-card rounded-xl p-6">
+                <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
+                  <div>
+                    <h3 class="font-serif-display text-xl font-bold text-navy">Connected Classroom Roster &amp; Assigned Roles</h3>
+                    <p class="text-xs text-slate-600">Share Room Code <strong class="font-mono text-navy">${room.roomCode}</strong>. Each student receives a unique role from the 26-role catalog.</p>
+                  </div>
+                  <div class="flex gap-3 text-xs font-semibold">
+                    <span class="px-3 py-1.5 rounded-lg bg-emerald-100 text-forest">● Submitted Round ${roundNum}: ${submittedCount}</span>
+                    <span class="px-3 py-1.5 rounded-lg bg-amber-100 text-amber-900">◐ Deliberating: ${playerList.length - submittedCount}</span>
+                  </div>
+                </div>
+
+                ${playerList.length === 0 ? `
+                  <div class="text-center py-12 bg-white/60 rounded-xl border border-dashed border-slate-300">
+                    <p class="text-base font-semibold text-navy">No students have joined Room ${room.roomCode} yet.</p>
+                    <p class="text-xs text-slate-500 mt-1">Have students open this web app on their Chromebooks or phones and enter Room Code <strong>${room.roomCode}</strong>.</p>
+                  </div>
+                ` : `
+                  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    ${playerList.map(p => {
+                      const hasSub = !!p.decisions?.[roundNum];
+                      return `
+                        <div class="p-3.5 rounded-xl bg-white border ${hasSub ? 'border-emerald-400' : 'border-amber-300'} shadow-sm flex items-start justify-between gap-2">
+                          <div>
+                            <div class="font-bold text-sm text-navy">${p.name}</div>
+                            <div class="text-xs font-semibold text-brass mt-0.5">${p.roleTitle}</div>
+                            <div class="text-[11px] text-slate-500 mt-0.5">${p.faction}</div>
+                          </div>
+                          <span class="shrink-0 px-2 py-1 rounded-full text-[11px] font-bold ${hasSub ? 'bg-emerald-100 text-forest' : 'bg-amber-100 text-amber-900'}">
+                            ${hasSub ? `✓ Pos ${p.decisions[roundNum].optionId}` : 'Working...'}
+                          </span>
+                        </div>
+                      `;
+                    }).join('')}
+                  </div>
+                `}
+              </div>
+            ` : ''}
+
+            ${state.teacherTab === 'feed' ? `
+              <div class="parchment-card rounded-xl p-6">
+                <h3 class="font-serif-display text-xl font-bold text-navy mb-1">Round ${roundNum} Primary Source Evidence Feed</h3>
+                <p class="text-xs text-slate-600 mb-4">Project these student analytical briefs during class discussion to highlight how different historical roles interpret the OER Project documents.</p>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  ${recentBriefs.length === 0 ? `
+                    <p class="text-sm text-slate-500 italic col-span-2 py-8 text-center">No briefs submitted for Round ${roundNum} yet.</p>
+                  ` : recentBriefs.map(b => `
+                    <div class="p-4 rounded-xl bg-white border border-slate-200 shadow-sm">
+                      <div class="flex justify-between items-center mb-2">
+                        <div>
+                          <span class="font-bold text-sm text-navy">${b.roleTitle}</span>
+                          <span class="text-xs text-slate-500 ml-1">(${b.studentName})</span>
+                        </div>
+                        <span class="px-2.5 py-0.5 rounded-full bg-navy text-parchment text-xs font-bold">Option ${b.optionId}</span>
+                      </div>
+                      <p class="text-sm text-slate-800 leading-relaxed">"${b.brief}"</p>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+
+            ${state.teacherTab === 'debrief' ? `
+              ${renderTeacherDebriefSection(room, playerList)}
+            ` : ''}
+          </main>
+        </div>
+      `;
+    }
+
+    function renderTeacherDebriefSection(room, playerList) {
+      const m = room.metrics || { profit: 65, mortalityAwareness: 20, abolitionPressure: 25, consensus: 40 };
+      const summaryText = `THE ATLANTIC SYSTEM: CLASSROOM DEBRIEF REPORT (Room ${room.roomCode})
+Final Indices:
+- Mercantilist Profit Index: ${m.profit}%
+- Human Cost / Mortality Awareness: ${m.mortalityAwareness}%
+- Public Abolitionist Pressure: ${m.abolitionPressure}%
+- Imperial Policy Consensus: ${m.consensus}%
+
+Key Historical Takeaways for Tomorrow's Discussion:
+1. Scale & Property Shift: Unlike pre-1500s servitude, the post-1526 Atlantic trade forcibly transported ~12.5 million Africans as branded chattel property to fuel European sugar plantations.
+2. West African Impact: European firearms and goods intensified inland warfare (e.g., Oyo-Yoruba conflicts) and marched captives 1,000+ miles to coastal castles like Cape Coast Castle.
+3. The Middle Passage: ~2.5 million people (~15%) died during the 2-3 month voyage, packed 'like books upon a shelf' (John Newton) amid suffocating stench and beatings (Olaudah Equiano).
+4. Resistance & Survival: Captives resisted through shipboard plots (Ottobah Cugoano) and endured starvation rations of one pint of water a day (Mahommah Gardo Baquaqua).
+5. Plantation Mortality & Industrialization: Over 8 in 10 captives landed in Brazil or the Caribbean (23-year average life expectancy in Brazil), generating wealth that primed Britain's Industrial Revolution.`;
+
+      return `
+        <div class="parchment-card rounded-xl p-6 space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <span class="text-xs font-bold uppercase tracking-wider text-brass">Next-Class Discussion Guide</span>
+              <h3 class="font-serif-display text-2xl font-bold text-navy">Teacher Debrief Summary &amp; Historical Comparison</h3>
+            </div>
+            <button id="btn-copy-debrief" class="px-4 py-2.5 rounded-xl bg-navy hover:bg-navyLight text-parchment text-xs font-bold shadow cursor-pointer">
+              Copy Full Debrief Report for Lesson Plan
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="p-4 rounded-xl bg-white border border-slate-200">
+              <h4 class="font-bold text-sm text-navy mb-2">How Your Class's Simulation Played Out</h4>
+              <p class="text-xs text-slate-700 leading-relaxed mb-3">
+                Across ${playerList.length} active roles, your students ended with <strong>${m.abolitionPressure}% Public Abolitionist Pressure</strong> and <strong>${m.profit}% Mercantilist Profit Index</strong>.
+              </p>
+              <ul class="text-xs text-slate-700 space-y-1.5 list-disc pl-4">
+                <li><strong>Historical Reality (1788–1807):</strong> Parliamentary inquiries gathered sworn testimony from John Newton, Olaudah Equiano, and Royal Navy surgeons, leading first to Dolben's Act (1788) regulating ship crowding and eventually the 1807 Abolition of the Slave Trade Act.</li>
+                <li><strong>Economic Tension:</strong> Even after 1807, British textile mills and consumers remained tied to slave-grown crops in Brazil, Cuba, and the U.S. South for decades.</li>
+              </ul>
+            </div>
+
+            <div class="p-4 rounded-xl bg-white border border-slate-200">
+              <h4 class="font-bold text-sm text-navy mb-2">5 Bell-Ringer Questions for Tomorrow's Class</h4>
+              <ol class="text-xs text-slate-700 space-y-2 list-decimal pl-4">
+                <li>Why did economic roles (merchants, sugar factors, textile guild envoys) vote differently from medical and abolitionist investigators?</li>
+                <li>How did European firearms change warfare inside West Africa between states like Oyo and Yoruba?</li>
+                <li>How do John Newton's statistics (15,000 annual deaths on English ships) complement Olaudah Equiano's personal narrative?</li>
+                <li>What forms of resistance did Ottobah Cugoano and Mahommah Gardo Baquaqua document aboard slave ships?</li>
+                <li>How did sugar plantations in Brazil (where average life expectancy was 23 years) help "prime the economic pump" for Britain's Industrial Revolution?</li>
+              </ol>
+            </div>
+          </div>
+
+          <pre class="hidden" id="debrief-raw-text">${summaryText}</pre>
+        </div>
+      `;
+    }
+
+    function renderStudentView() {
+      const room = state.roomData;
+      const myPlayer = state.players[state.myPlayerId];
+      if (!room || !myPlayer) {
+        return `<div class="p-8 text-center text-navy font-bold">Loading your historical dossier...</div>`;
+      }
+
+      const role = ROLES_CATALOG.find(r => r.id === myPlayer.roleId) || ROLES_CATALOG[0];
+      const source = PRIMARY_SOURCES[role.sourceId] || PRIMARY_SOURCES.thurman_stats;
+      const roundNum = room.currentRound || 1;
+      const roundDef = ROUNDS_DATA[roundNum - 1] || ROUNDS_DATA[0];
+      const existingDecision = myPlayer.decisions?.[roundNum];
+
+      return `
+        <div class="flex-1 flex flex-col">
+          <!-- Student Top Header -->
+          <header class="bg-navy text-parchment border-b-2 border-brass px-4 py-3 shadow-md">
+            <div class="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="px-2 py-0.5 rounded bg-brass text-navy font-mono font-bold text-xs">ROOM ${room.roomCode}</span>
+                  <span class="text-xs text-brassLight font-semibold">${myPlayer.name} • ${role.faction}</span>
+                </div>
+                <h1 class="font-serif-display text-lg sm:text-xl font-bold leading-tight mt-0.5">${role.title}</h1>
+              </div>
+
+              <div class="flex items-center gap-2">
+                <div class="px-3 py-1 rounded-lg bg-navyLight border border-brass/40 text-right">
+                  <div class="text-[10px] uppercase text-slate-300">Round ${roundNum}/5</div>
+                  <div class="live-round-timer font-mono font-bold text-sm text-brassLight">
+                    ${room.status === 'active' ? formatTime(state.remainingSeconds) : room.status.toUpperCase()}
+                  </div>
+                </div>
+
+                ${state.view === 'solo_demo' ? `
+                  <button id="btn-switch-to-teacher" class="px-3 py-2 rounded-xl bg-brass text-navy font-bold text-xs shadow cursor-pointer">
+                    Teacher Smartboard View
+                  </button>
+                ` : ''}
+              </div>
+            </div>
+          </header>
+
+          <!-- Mobile/Tablet Quick Switcher -->
+          <div class="md:hidden bg-parchmentDark border-b border-brass/30 px-4 py-2 flex gap-2">
+            <button data-stab="dossier" class="student-tab-btn flex-1 py-2 rounded-lg text-xs font-bold ${state.activeTab === 'dossier' ? 'bg-navy text-parchment' : 'bg-white text-navy'}">
+              1. My Role &amp; Source
+            </button>
+            <button data-stab="decision" class="student-tab-btn flex-1 py-2 rounded-lg text-xs font-bold ${state.activeTab === 'decision' ? 'bg-navy text-parchment' : 'bg-white text-navy'}">
+              2. Round ${roundNum} Vote
+            </button>
+            <button data-stab="map" class="student-tab-btn flex-1 py-2 rounded-lg text-xs font-bold ${state.activeTab === 'map' ? 'bg-navy text-parchment' : 'bg-white text-navy'}">
+              3. Atlantic Map
+            </button>
+          </div>
+
+          <!-- Completed Simulation: Personalized Next-Class Debrief Dossier -->
+          ${room.status === 'completed' ? `
+            <main class="max-w-4xl mx-auto w-full p-4 sm:p-6 space-y-6">
+              <div class="parchment-card rounded-2xl p-6 sm:p-8 border-2 border-brass">
+                <span class="inline-block px-3 py-1 rounded-full bg-forest text-white text-xs font-bold uppercase tracking-wider mb-3">
+                  Simulation Complete • Next-Class Debrief Dossier
+                </span>
+                <h2 class="font-serif-display text-2xl sm:text-3xl font-bold text-navy mb-2">
+                  Historical Record of the ${role.title}
+                </h2>
+                <p class="text-sm text-slate-600 mb-6">
+                  Prepared for <strong>${myPlayer.name}</strong> • Keep this summary ready for our debrief discussion at the start of next class.
+                </p>
+
+                ${renderGlobalMeters(room.metrics)}
+
+                <div class="mt-6 space-y-4">
+                  <h3 class="font-serif-display text-lg font-bold text-navy">Your Decisions &amp; Evidence Logs Across All 5 Rounds</h3>
+                  ${ROUNDS_DATA.map(r => {
+                    const dec = myPlayer.decisions?.[r.number];
+                    const chosenOpt = dec ? r.options.find(o => o.id === dec.optionId) : null;
+                    return `
+                      <div class="p-4 rounded-xl bg-white border border-slate-200">
+                        <div class="flex justify-between items-center mb-1">
+                          <span class="text-xs font-bold uppercase text-brass">Round ${r.number}: ${r.title}</span>
+                          <span class="text-xs font-bold text-navy">${chosenOpt ? `Voted Position ${chosenOpt.id}: ${chosenOpt.label}` : 'No vote recorded'}</span>
+                        </div>
+                        <p class="text-xs text-slate-700 italic mt-1">
+                          ${dec ? `"${dec.brief}"` : 'No evidence brief recorded for this round.'}
+                        </p>
+                      </div>
+                    `;
+                  }).join('')}
+                </div>
+              </div>
+            </main>
+          ` : `
+            <!-- Active / Lobby / Revealed Student Workspace -->
+            <main class="max-w-6xl mx-auto w-full p-4 sm:p-6 grid grid-cols-1 md:grid-cols-12 gap-6 flex-1">
+              
+              <!-- Left Column (5 cols on desktop): Role Dossier & Assigned Primary Source -->
+              <div class="md:col-span-5 space-y-4 ${state.activeTab !== 'dossier' ? 'hidden md:block' : ''}">
+                <div class="parchment-card rounded-2xl p-5">
+                  <div class="flex items-center justify-between mb-2">
+                    <span class="text-[11px] font-bold uppercase tracking-wider text-brass">${role.location}</span>
+                    <span class="text-[11px] font-semibold px-2 py-0.5 rounded bg-navy/10 text-navy">Role #${role.id}</span>
+                  </div>
+                  <h2 class="font-serif-display text-xl font-bold text-navy mb-2">${role.title}</h2>
+                  
+                  <div class="space-y-3 text-xs text-slate-700 leading-relaxed">
+                    <div class="p-3 rounded-xl bg-white/80 border border-slate-200">
+                      <div class="font-bold text-navy uppercase text-[10px] tracking-wider mb-1">Historical Mandate</div>
+                      <p>${renderGlossaryHelper(role.mandate)}</p>
+                    </div>
+                    <div class="p-3 rounded-xl bg-amber-50/80 border border-brass/30">
+                      <div class="font-bold text-amber-900 uppercase text-[10px] tracking-wider mb-1">Your Strategic Objective</div>
+                      <p>${renderGlossaryHelper(role.objective)}</p>
+                    </div>
+                  </div>
+
+                  <!-- Individual Role Starting Metrics -->
+                  <div class="grid grid-cols-3 gap-2 mt-4 pt-3 border-t border-brass/20 text-center">
+                    <div class="p-2 rounded-lg bg-white/70">
+                      <div class="text-[10px] text-slate-500 font-semibold">Influence</div>
+                      <div class="text-sm font-bold text-navy">${role.metrics.influence}</div>
+                    </div>
+                    <div class="p-2 rounded-lg bg-white/70">
+                      <div class="text-[10px] text-slate-500 font-semibold">Credibility</div>
+                      <div class="text-sm font-bold text-forest">${role.metrics.credibility}</div>
+                    </div>
+                    <div class="p-2 rounded-lg bg-white/70">
+                      <div class="text-[10px] text-slate-500 font-semibold">Capital</div>
+                      <div class="text-sm font-bold text-brass">${role.metrics.capital}</div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Assigned Primary Source Document Card -->
+                <div class="parchment-card rounded-2xl p-5 border-l-4 border-crimson">
+                  <div class="text-[10px] font-bold uppercase tracking-widest text-crimson mb-1">Assigned Primary Source Dossier</div>
+                  <h3 class="font-serif-display text-base font-bold text-navy">${source.author}</h3>
+                  <div class="text-[11px] text-slate-500 mb-3">${source.year} • ${source.type}</div>
+                  <blockquote class="text-xs sm:text-sm text-slate-800 italic leading-relaxed bg-white/90 p-3.5 rounded-xl border border-slate-200">
+                    ${renderGlossaryHelper(source.excerpt)}
+                  </blockquote>
+                  ${state.gradeMode === '9th' ? `
+                    <p class="text-[11px] text-slate-500 mt-2">💡 Tip: Hover or tap any dotted underlined term for its historical glossary definition.</p>
+                  ` : `
+                    <p class="text-[11px] text-slate-500 mt-2">📜 Analytical Prompt: Cite the author, date, and specific evidence from this source in your brief.</p>
+                  `}
+                </div>
+              </div>
+
+              <!-- Right Column (7 cols on desktop): Round Action & Decision Panel -->
+              <div class="md:col-span-7 space-y-4 ${state.activeTab === 'dossier' ? 'hidden md:block' : ''}">
+                
+                ${state.activeTab === 'map' ? `
+                  <div class="space-y-4">
+                    ${renderAtlanticTriangleMap(room.metrics)}
+                    ${renderGlobalMeters(room.metrics)}
+                  </div>
+                ` : `
+                  ${room.status === 'lobby' ? `
+                    <div class="parchment-card rounded-2xl p-8 text-center space-y-4">
+                      <div class="w-12 h-12 rounded-full bg-navy/10 text-navy flex items-center justify-center mx-auto text-2xl">⏳</div>
+                      <h2 class="font-serif-display text-2xl font-bold text-navy">Awaiting Teacher to Begin Round 1</h2>
+                      <p class="text-sm text-slate-600 max-w-md mx-auto">
+                        Review your Role Dossier and Primary Source Excerpt on the left. Once your teacher starts the simulation, Round 1's deliberation prompt will unlock here.
+                      </p>
+                    </div>
+                  ` : `
+                    <!-- Active Round Deliberation Card -->
+                    <div class="parchment-card rounded-2xl p-5 sm:p-6 space-y-5">
+                      <div>
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-1">
+                          <span class="text-xs font-bold uppercase tracking-wider text-brass">Round ${roundNum} of 5 • ${roundDef.era}</span>
+                          ${existingDecision ? `
+                            <span class="px-2.5 py-0.5 rounded-full bg-emerald-100 text-forest text-xs font-bold">✓ Submitted for Round ${roundNum}</span>
+                          ` : `
+                            <span class="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-900 text-xs font-bold">Action Required</span>
+                          `}
+                        </div>
+                        <h2 class="font-serif-display text-xl sm:text-2xl font-bold text-navy mb-2">${roundDef.title}</h2>
+                        <p class="text-xs sm:text-sm text-slate-700 leading-relaxed bg-white/80 p-3.5 rounded-xl border border-slate-200">
+                          ${renderGlossaryHelper(roundDef.summary)}
+                        </p>
+                      </div>
+
+                      <!-- Policy Options -->
+                      <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-navy mb-2.5">
+                          Step 1: ${roundDef.question}
+                        </label>
+                        <div class="space-y-2.5">
+                          ${roundDef.options.map(opt => {
+                            const isSelected = (state.selectedOption || existingDecision?.optionId) === opt.id;
+                            return `
+                              <button type="button" data-opt="${opt.id}" ${room.status === 'revealed' ? 'disabled' : ''}
+                                class="option-select-btn w-full text-left p-3.5 rounded-xl border-2 transition cursor-pointer ${isSelected ? 'border-navy bg-navy text-parchment shadow-md' : 'border-slate-300 bg-white hover:border-brass text-ink'}">
+                                <div class="flex items-center justify-between gap-2">
+                                  <span class="font-bold text-sm">
+                                    <span class="inline-block w-6 h-6 rounded-full text-center leading-6 mr-2 text-xs ${isSelected ? 'bg-brass text-navy' : 'bg-navy text-parchment'}">${opt.id}</span>
+                                    ${opt.label}
+                                  </span>
+                                  ${isSelected ? '<span class="text-xs font-bold text-brassLight">Selected ✓</span>' : ''}
+                                </div>
+                                <p class="text-xs mt-1.5 pl-8 ${isSelected ? 'text-parchment/90' : 'text-slate-600'}">${opt.desc}</p>
+                              </button>
+                            `;
+                          }).join('')}
+                        </div>
+                      </div>
+
+                      <!-- Primary Source Evidence Brief -->
+                      <div>
+                        <label class="block text-xs font-bold uppercase tracking-wider text-navy mb-1">
+                          Step 2: Primary Source Evidence Brief (Appears on Smartboard Feed)
+                        </label>
+                        <p class="text-xs text-slate-600 mb-2">${roundDef.briefPrompt}</p>
+                        <textarea id="input-evidence-brief" rows="3" ${room.status === 'revealed' ? 'disabled' : ''}
+                          placeholder="Write 1–2 historical sentences grounded in your primary source..."
+                          class="w-full p-3.5 rounded-xl bg-white border border-slate-300 focus:border-brass focus:ring-2 focus:ring-brass/30 outline-none text-sm text-ink">${state.draftBrief || existingDecision?.brief || ''}</textarea>
+                      </div>
+
+                      ${room.status === 'active' ? `
+                        <button id="btn-submit-decision" class="w-full py-3.5 px-6 rounded-xl bg-brass hover:bg-brassLight text-navy font-bold text-base shadow-lg transition cursor-pointer">
+                          ${existingDecision ? 'Update Round Decision & Evidence Brief' : 'Transmit Official Vote & Evidence Brief →'}
+                        </button>
+                      ` : `
+                        <div class="p-4 rounded-xl bg-navy text-parchment text-center text-sm font-semibold">
+                          Round ${roundNum} voting is locked. Look to the Teacher Smartboard for live results!
+                        </div>
+                      `}
+                    </div>
+
+                    <!-- Mini Atlantic Map on Desktop below decision card -->
+                    <div class="hidden md:block">
+                      ${renderAtlanticTriangleMap(room.metrics)}
+                    </div>
+                  `}
+                `}
+              </div>
+            </main>
+          `}
+        </div>
+      `;
+    }
+
+    // =========================================================================
+    // 7. MASTER RENDER & EVENT DELEGATION
+    // =========================================================================
+
+    function render() {
+      const appEl = document.getElementById('app');
+      if (!appEl) return;
+
+      if (state.view === 'landing') {
+        appEl.innerHTML = renderLandingView();
+      } else if (state.view === 'teacher') {
+        appEl.innerHTML = renderTeacherDashboard();
+      } else if (state.view === 'student') {
+        appEl.innerHTML = renderStudentView();
+      } else if (state.view === 'solo_demo') {
+        // Solo demo defaults to student view with a toggle to teacher view
+        if (state.demoSubView === 'teacher') {
+          appEl.innerHTML = renderTeacherDashboard();
+        } else {
+          appEl.innerHTML = renderStudentView();
+        }
+      }
+
+      attachEventListeners();
+    }
+
+    function attachEventListeners() {
+      // Landing View Events
+      const btnSoloDemo = document.getElementById('btn-solo-demo');
+      if (btnSoloDemo) {
+        btnSoloDemo.onclick = () => {
+          state.demoSubView = 'student';
+          startSoloDemoMode();
+        };
+      }
+
+      document.querySelectorAll('.grade-toggle-btn').forEach(btn => {
+        btn.onclick = () => {
+          state.gradeMode = btn.getAttribute('data-grade');
+          document.querySelectorAll('.grade-toggle-btn').forEach(b => {
+            const active = b.getAttribute('data-grade') === state.gradeMode;
+            b.className = `grade-toggle-btn px-3 py-2.5 rounded-xl border-2 text-xs font-semibold text-left transition cursor-pointer ${active ? 'border-navy bg-navy text-parchment' : 'border-slate-300 bg-white text-slate-700'}`;
+          });
+        };
+      });
+
+      const btnCreateTeacher = document.getElementById('btn-create-teacher');
+      if (btnCreateTeacher) {
+        btnCreateTeacher.onclick = () => {
+          const dur = parseInt(document.getElementById('select-round-duration')?.value || '9', 10);
+          createTeacherRoom(state.gradeMode, dur);
+        };
+      }
+
+      const btnJoinStudent = document.getElementById('btn-join-student');
+      if (btnJoinStudent) {
+        btnJoinStudent.onclick = () => {
+          const code = document.getElementById('input-room-code')?.value;
+          const name = document.getElementById('input-student-name')?.value;
+          joinStudentSession(code, name);
+        };
+      }
+
+      // Teacher View Events
+      const btnCopyCode = document.getElementById('btn-copy-code');
+      if (btnCopyCode) {
+        btnCopyCode.onclick = () => copyTextToClipboard(state.roomCode, `Room Code ${state.roomCode}`);
+      }
+
+      const btnStartSim = document.getElementById('btn-start-sim');
+      if (btnStartSim) btnStartSim.onclick = teacherStartSimulation;
+
+      const btnRevealRound = document.getElementById('btn-reveal-round');
+      if (btnRevealRound) btnRevealRound.onclick = teacherRevealRound;
+
+      const btnNextRound = document.getElementById('btn-next-round');
+      if (btnNextRound) btnNextRound.onclick = teacherNextRound;
+
+      document.querySelectorAll('.teacher-tab-btn').forEach(btn => {
+        btn.onclick = () => {
+          state.teacherTab = btn.getAttribute('data-ttab');
+          render();
+        };
+      });
+
+      const btnCopyDebrief = document.getElementById('btn-copy-debrief');
+      if (btnCopyDebrief) {
+        btnCopyDebrief.onclick = () => {
+          const raw = document.getElementById('debrief-raw-text')?.textContent || '';
+          copyTextToClipboard(raw, 'Debrief Summary');
+        };
+      }
+
+      // Student View Events
+      document.querySelectorAll('.student-tab-btn').forEach(btn => {
+        btn.onclick = () => {
+          state.activeTab = btn.getAttribute('data-stab');
+          render();
+        };
+      });
+
+      document.querySelectorAll('.option-select-btn').forEach(btn => {
+        btn.onclick = () => {
+          state.selectedOption = btn.getAttribute('data-opt');
+          const briefEl = document.getElementById('input-evidence-brief');
+          if (briefEl) state.draftBrief = briefEl.value;
+          render();
+        };
+      });
+
+      const briefInput = document.getElementById('input-evidence-brief');
+      if (briefInput) {
+        briefInput.oninput = (e) => {
+          state.draftBrief = e.target.value;
+        };
+      }
+
+      const btnSubmitDecision = document.getElementById('btn-submit-decision');
+      if (btnSubmitDecision) {
+        btnSubmitDecision.onclick = studentSubmitDecision;
+      }
+
+      // Demo Mode View Switchers
+      const btnToTeacher = document.getElementById('btn-switch-to-teacher');
+      if (btnToTeacher) {
+        btnToTeacher.onclick = () => {
+          state.demoSubView = 'teacher';
+          render();
+        };
+      }
+      const btnToStudent = document.getElementById('btn-switch-to-student');
+      if (btnToStudent) {
+        btnToStudent.onclick = () => {
+          state.demoSubView = 'student';
+          render();
+        };
+      }
+    }
+
+    // Boot Application
+    window.addEventListener('DOMContentLoaded', () => {
+      initFirebase();
+    });
+  </script>
+</body>
+</html>
