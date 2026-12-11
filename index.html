@@ -601,6 +601,20 @@
     let studentConn = null;
     const hostConnections = new Map();
     const PEER_PREFIX = 'atlantic-sim-v1-';
+    const PEER_CONFIG = {
+      debug: 1,
+      config: {
+        iceServers: [
+          { urls: 'stun:stun.l.google.com:19302' },
+          { urls: 'stun:stun1.l.google.com:19302' },
+          { urls: 'stun:stun2.l.google.com:19302' },
+          { urls: 'stun:stun3.l.google.com:19302' },
+          { urls: 'stun:stun4.l.google.com:19302' },
+          { urls: 'stun:global.stun.twilio.com:3478' }
+        ],
+        iceCandidatePoolSize: 4
+      }
+    };
 
     function broadcastRoomStateToPeers() {
       if (!state.roomData || hostConnections.size === 0) return;
@@ -743,25 +757,38 @@
         try { peerHost.destroy(); } catch (e) {}
       }
       hostConnections.clear();
-      peerHost = new Peer(PEER_PREFIX + code);
+      peerHost = new Peer(PEER_PREFIX + code, PEER_CONFIG);
 
       peerHost.on('open', () => {
         showToast(`Live Classroom Room ${code} is online and ready for Chromebooks!`, 'success');
       });
 
+      peerHost.on('disconnected', () => {
+        try { peerHost.reconnect(); } catch (e) {}
+      });
+
       peerHost.on('connection', (conn) => {
-        conn.on('open', () => {
+        const registerConn = () => {
           hostConnections.set(conn.peer, conn);
-          conn.send({
-            type: 'SYNC_STATE',
-            roomData: state.roomData,
-            players: state.players
-          });
-        });
+          try {
+            conn.send({
+              type: 'SYNC_STATE',
+              roomData: state.roomData,
+              players: state.players
+            });
+          } catch (e) { console.warn('Initial peer sync error:', e); }
+        };
+
+        if (conn.open) {
+          registerConn();
+        } else {
+          conn.on('open', registerConn);
+        }
 
         conn.on('data', (msg) => {
           if (!msg || typeof msg !== 'object') return;
           if (msg.type === 'JOIN_STUDENT') {
+            hostConnections.set(conn.peer, conn);
             const pId = msg.playerId;
             const sName = (msg.name || 'Student').trim();
             if (!state.players[pId]) {
@@ -799,7 +826,9 @@
 
       peerHost.on('error', (err) => {
         console.warn('Peer host notice:', err);
-        showToast('Network relay notice: ensure Teacher Smartboard tab remains open during class.', 'info');
+        if (err && err.type === 'network') {
+          try { peerHost.reconnect(); } catch (e) {}
+        }
       });
     }
 
@@ -875,36 +904,47 @@
       if (peerHost) {
         try { peerHost.destroy(); } catch (e) {}
       }
-      peerHost = new Peer();
+      peerHost = new Peer(PEER_CONFIG);
 
       let connected = false;
+      let retryTimer = null;
       const timeoutId = setTimeout(() => {
         if (!connected) {
+          if (retryTimer) clearInterval(retryTimer);
           if (btn) {
             btn.disabled = false;
             btn.textContent = 'Enter Investigation Room →';
           }
-          showToast(`Could not reach Room "${code}". Confirm the Teacher Smartboard room is open.`, "error");
+          showToast(`Could not reach Room "${code}". Click Enter again or verify the Smartboard code.`, "error");
         }
-      }, 9000);
+      }, 22000);
 
-      peerHost.on('open', () => {
+      const attemptHostConnect = () => {
+        if (connected || !peerHost || peerHost.destroyed) return;
         const conn = peerHost.connect(PEER_PREFIX + code, { reliable: true });
         studentConn = conn;
 
-        conn.on('open', () => {
-          connected = true;
-          clearTimeout(timeoutId);
+        const sendJoinHandshake = () => {
+          if (connected) return;
           conn.send({
             type: 'JOIN_STUDENT',
             playerId: storedId,
             name: cleanName
           });
-        });
+        };
+
+        if (conn.open) {
+          sendJoinHandshake();
+        } else {
+          conn.on('open', sendJoinHandshake);
+        }
 
         conn.on('data', (msg) => {
           if (!msg || typeof msg !== 'object') return;
           if (msg.type === 'SYNC_STATE') {
+            connected = true;
+            clearTimeout(timeoutId);
+            if (retryTimer) clearInterval(retryTimer);
             const prevRound = state.roomData?.currentRound;
             const prevStatus = state.roomData?.status;
             state.roomData = msg.roomData;
@@ -925,17 +965,33 @@
         });
 
         conn.on('close', () => {
-          showToast("Connection to Teacher Smartboard closed. Refresh if class is still active.", "error");
+          showToast("Connection paused—refresh Chromebook to rejoin with your Room Code.", "info");
         });
+      };
+
+      peerHost.on('open', () => {
+        // Stagger initial attempt slightly (0-1200ms) to avoid 25-Chromebook Wi-Fi burst collisions
+        setTimeout(() => {
+          attemptHostConnect();
+          retryTimer = setInterval(() => {
+            if (!connected) {
+              if (btn) btn.textContent = 'Retrying Classroom Link...';
+              attemptHostConnect();
+            }
+          }, 4500);
+        }, Math.floor(Math.random() * 1200));
       });
 
-      peerHost.on('error', () => {
-        clearTimeout(timeoutId);
-        if (btn) {
-          btn.disabled = false;
-          btn.textContent = 'Enter Investigation Room →';
+      peerHost.on('error', (err) => {
+        if (err && err.type === 'peer-unavailable') {
+          clearTimeout(timeoutId);
+          if (retryTimer) clearInterval(retryTimer);
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Enter Investigation Room →';
+          }
+          showToast(`Room "${code}" not found. Verify the 5-character code on the Smartboard.`, "error");
         }
-        showToast(`Room "${code}" not found. Verify the 5-character code on the Smartboard.`, "error");
       });
     }
 
